@@ -164,11 +164,23 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      actions: read
     steps:
-      - uses: actions/download-artifact@v8
-        with:
-          path: dist
-          merge-multiple: true
+      # No se usa actions/download-artifact: descomprime el zip de Windows
+      # (subido con `archive: false`) y en dist/ queda una carpeta en vez
+      # del archivo. La API devuelve cada artefacto tal cual se subió.
+      - name: Descargar los paquetes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          mkdir -p dist
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/artifacts" \
+            --jq '.artifacts[] | "\(.id) \(.name)"' |
+            while read -r id name; do
+              gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "dist/$name"
+            done
+          ls -la dist
 
       - name: Crear o actualizar el release
         env:
