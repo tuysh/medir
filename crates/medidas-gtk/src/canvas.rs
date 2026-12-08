@@ -42,6 +42,21 @@ mod imp {
     }
 
     impl WidgetImpl for Canvas {
+        /// El lienzo no tiene gestor de distribución, así que es él quien
+        /// debe volver a presentar sus popovers (el de calibración) cuando
+        /// cambian de tamaño. Si no, al crecer su contenido (otro tipo de
+        /// referencia, el mensaje de error) GTK los cierra porque ya no
+        /// caben en su superficie (`gtk_popover_native_layout`).
+        fn size_allocate(&self, _width: i32, _height: i32, _baseline: i32) {
+            let mut child = self.obj().first_child();
+            while let Some(w) = child {
+                if let Some(popover) = w.downcast_ref::<gtk::Popover>() {
+                    popover.present();
+                }
+                child = w.next_sibling();
+            }
+        }
+
         fn snapshot(&self, snapshot: &gtk::Snapshot) {
             let obj = self.obj();
             if let Some(paint) = self.paint.borrow().as_ref() {
