@@ -180,12 +180,22 @@ impl Document {
                     e,
                 ),
             },
+            RawReading::HeadRuler {
+                stature,
+                head,
+                heads,
+            } => Reading::HeadRuler {
+                // Misma imagen: la escala se cancela en el cociente.
+                heads,
+                stature: img.quantity(stature, Dimension::Length, unit, e),
+                head: img.quantity(head, Dimension::Length, unit, e),
+            },
             RawReading::Ratio(r) => Reading::Ratio(r),
         })
     }
 
     /// Longitud de una medida de tipo longitud (distancia, polilínea,
-    /// altura/anchura) en `unit`.
+    /// altura/anchura o estatura de una regla de cabezas) en `unit`.
     pub fn length_in(
         &self,
         image: ImageId,

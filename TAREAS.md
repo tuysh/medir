@@ -52,18 +52,18 @@ estatura y el canon al que más se parece.
 
 **Núcleo (`medidas-core`)**
 
-- [ ] `HeadRuler`: construcción, validación (mentón entre coronilla y suelo,
+- [x] `HeadRuler`: construcción, validación (mentón entre coronilla y suelo,
       cabeza de longitud > 0), `points`/`set_point`.
-- [ ] Cálculo: cabezas, estatura y cabeza en píxeles, con propagación del
+- [x] Cálculo: cabezas, estatura y cabeza en píxeles, con propagación del
       error de marcado (la coronilla es común a las dos longitudes).
-- [ ] `RawReading`/`Reading` para la regla y su texto
+- [x] `RawReading`/`Reading` para la regla y su texto
       (`7,2 cabezas ± 0,2 · 165 cm ± 3`).
-- [ ] La regla cuenta como longitud (su estatura) para proporciones,
+- [x] La regla cuenta como longitud (su estatura) para proporciones,
       unidades personalizadas y transferencia de escala.
-- [ ] `Canon::nearest(cabezas)`: canon fijo más parecido.
-- [ ] `.lum` versión 2: registro de la regla, lectura de v1 intacta, un v1
+- [x] `Canon::nearest(cabezas)`: canon fijo más parecido.
+- [x] `.lum` versión 2: registro de la regla, lectura de v1 intacta, un v1
       con el registro nuevo se rechaza.
-- [ ] Tests: geometría, errores, deshacer/rehacer por `Editor`, ida y vuelta
+- [x] Tests: geometría, errores, deshacer/rehacer por `Editor`, ida y vuelta
       `.lum` v2 y lectura de un archivo v1.
 
 **Interfaz (`medidas-gtk`)**

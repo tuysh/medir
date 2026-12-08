@@ -95,7 +95,7 @@ Puntos del núcleo que no se ven leyendo un solo archivo:
 - **El núcleo no decodifica imágenes**: guarda los bytes PNG/JPEG originales; la UI decodifica solo la imagen activa.
 - **Calibración = conjunto de referencias por imagen** (segmento o camino + longitud real con tolerancia). La escala se combina al vuelo y todo resultado lleva margen ± (`Quantity`, `Estimate`). Unidades personalizadas («cabezas») y unidad de visualización son por imagen.
 - **Herramientas = enum `Shape`**, un módulo por herramienta en `domain/tools/`. Añadir una: módulo nuevo + variante + brazos de `match` (incluido el códec `.lum`, con un tipo de registro nuevo).
-- **`.lum`**: mágico + versión + registros `tipo+longitud+carga` + CRC-32; un módulo lector por versión (`adapters/lum/v1.rs`). Un tipo de registro nuevo exige subir la versión.
+- **`.lum`**: mágico + versión + registros `tipo+longitud+carga` + CRC-32. Versión actual: 2. Un tipo de registro nuevo exige subir la versión: un único lector (`adapters/lum/body.rs`) lee todas, con una tabla (`shape_since`) que dice desde qué versión existe cada registro; siempre se escribe la última. Solo si una versión cambiara la disposición del cuerpo haría falta ramificar por versión.
 
 ## Forma de trabajo: orquestador + subagentes
 

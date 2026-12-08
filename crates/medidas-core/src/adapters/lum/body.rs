@@ -1,4 +1,21 @@
-//! Cuerpo del formato `.lum` versión 1.
+//! Cuerpo del formato `.lum`, común a todas las versiones.
+//!
+//! **Versiones.** La disposición del cuerpo es la misma desde la versión 1;
+//! cada versión solo añade tipos de registro (ver [`shape_since`]). Por eso
+//! hay un único lector que recibe la versión declarada en la cabecera y
+//! rechaza con [`LumError::UnsupportedFeature`] los registros posteriores a
+//! ella (un archivo que se declara v1 y trae una regla de cabezas está mal
+//! formado). Subir de versión por un registro nuevo = constante de tipo +
+//! brazo en [`shape_since`] + lectura y escritura del registro + subir
+//! [`super::FORMAT_VERSION`]. Si algún día una versión cambia la
+//! disposición (no solo añade registros), esa parte se ramifica por
+//! `version` aquí mismo, o se separa en su propio módulo si la diferencia
+//! es grande.
+//!
+//! Historial:
+//!
+//! - v1: distancia, polilínea, ángulo, proyección, rectángulo, proporción.
+//! - v2: regla de cabezas (registro de medida 6).
 //!
 //! Todos los enteros y `f64` en little-endian. Textos: `u32` longitud +
 //! UTF-8. Las referencias y las medidas van como registros
@@ -24,6 +41,7 @@
 //!   0 distancia (2 puntos) · 1 polilínea (nº u32 + puntos) · 2 ángulo
 //!   (3 puntos) · 3 proyección (eje u8 + 2 puntos) · 4 rectángulo
 //!   (2 puntos) · 5 proporción (id u64 + id u64)
+//!   · 6 regla de cabezas (3 puntos: coronilla, mentón, suelo; desde v2)
 //! punto:      x f64 · y f64
 //! unidad_long: 0 mm · 1 cm · 2 m · 3 in · 4 ft
 //! ```
@@ -33,10 +51,10 @@ use std::io::{Read, Write};
 use super::codec::{Input, Output};
 use super::LumError;
 use crate::domain::{
-    Angle, Axis, CustomUnit, Distance, Document, ImageBytes, ImageId, ImageParts, LengthUnit,
-    Measurement, MeasurementId, Point, Polyline, Projected, Ratio, RealLength, Rectangle,
-    Reference, ReferenceId, ReferenceImage, ReferenceKind, ReferenceSource, Shape, Unit, UnitId,
-    MAX_NAME_BYTES, MAX_PATH_POINTS,
+    Angle, Axis, CustomUnit, Distance, Document, HeadRuler, ImageBytes, ImageId, ImageParts,
+    LengthUnit, Measurement, MeasurementId, Point, Polyline, Projected, Ratio, RealLength,
+    Rectangle, Reference, ReferenceId, ReferenceImage, ReferenceKind, ReferenceSource, Shape, Unit,
+    UnitId, MAX_NAME_BYTES, MAX_PATH_POINTS,
 };
 
 // Topes de recuento: los aplican tanto el escritor como el lector, de modo
@@ -61,6 +79,17 @@ const SHAPE_ANGLE: u8 = 2;
 const SHAPE_PROJECTED: u8 = 3;
 const SHAPE_RECTANGLE: u8 = 4;
 const SHAPE_RATIO: u8 = 5;
+const SHAPE_HEAD_RULER: u8 = 6;
+
+/// Primera versión del formato que admite cada tipo de registro de medida;
+/// `None` si esta compilación no lo conoce.
+const fn shape_since(tag: u8) -> Option<u16> {
+    match tag {
+        SHAPE_DISTANCE..=SHAPE_RATIO => Some(1),
+        SHAPE_HEAD_RULER => Some(2),
+        _ => None,
+    }
+}
 
 // ---------------------------------------------------------------- escritura
 
@@ -182,6 +211,7 @@ fn write_shape<W: Write>(out: &mut Output<W>, shape: &Shape) -> Result<(), LumEr
         Shape::Angle(_) => (SHAPE_ANGLE, points_len),
         Shape::Projected(_) => (SHAPE_PROJECTED, 1 + points_len),
         Shape::Rectangle(_) => (SHAPE_RECTANGLE, points_len),
+        Shape::HeadRuler(_) => (SHAPE_HEAD_RULER, points_len),
         Shape::Ratio(_) => (SHAPE_RATIO, 16),
     };
     out.u8(tag)?;
@@ -203,18 +233,20 @@ fn write_shape<W: Write>(out: &mut Output<W>, shape: &Shape) -> Result<(), LumEr
 
 // ---------------------------------------------------------------- lectura
 
-pub(super) fn read_body<R: Read>(input: &mut Input<R>) -> Result<Document, LumError> {
+/// Lee el cuerpo de un archivo de la versión `version` (ya validada:
+/// entre 1 y [`super::FORMAT_VERSION`]).
+pub(super) fn read_body<R: Read>(input: &mut Input<R>, version: u16) -> Result<Document, LumError> {
     let next_id = input.u64()?;
     let marking_error = input.f64()?;
     let n_images = input.count(MAX_IMAGES, MIN_IMAGE)?;
     let mut images = Vec::with_capacity(n_images.min(64));
     for _ in 0..n_images {
-        images.push(read_image(input)?);
+        images.push(read_image(input, version)?);
     }
     Ok(Document::restore(next_id, marking_error, images)?)
 }
 
-fn read_image<R: Read>(input: &mut Input<R>) -> Result<ReferenceImage, LumError> {
+fn read_image<R: Read>(input: &mut Input<R>, version: u16) -> Result<ReferenceImage, LumError> {
     let id = ImageId::from_raw(input.u64()?);
     let name = input.string(MAX_NAME_BYTES)?;
     let width = input.u32()?;
@@ -242,7 +274,7 @@ fn read_image<R: Read>(input: &mut Input<R>) -> Result<ReferenceImage, LumError>
     for _ in 0..n {
         let id = MeasurementId::from_raw(input.u64()?);
         let name = input.string(MAX_NAME_BYTES)?;
-        let shape = record(input, read_shape)?;
+        let shape = record(input, |input, tag| read_shape(input, tag, version))?;
         measurements.push(Measurement::new(id, name, shape)?);
     }
 
@@ -354,7 +386,10 @@ fn read_reference<R: Read>(input: &mut Input<R>) -> Result<Reference, LumError> 
     })
 }
 
-fn read_shape<R: Read>(input: &mut Input<R>, tag: u8) -> Result<Shape, LumError> {
+fn read_shape<R: Read>(input: &mut Input<R>, tag: u8, version: u16) -> Result<Shape, LumError> {
+    if !shape_since(tag).is_some_and(|since| since <= version) {
+        return Err(LumError::UnsupportedFeature("herramienta de medición"));
+    }
     Ok(match tag {
         SHAPE_DISTANCE => {
             let [a, b] = read_fixed(input)?;
@@ -385,6 +420,10 @@ fn read_shape<R: Read>(input: &mut Input<R>, tag: u8) -> Result<Shape, LumError>
             MeasurementId::from_raw(input.u64()?),
             MeasurementId::from_raw(input.u64()?),
         )),
+        SHAPE_HEAD_RULER => {
+            let [crown, chin, ground] = read_fixed(input)?;
+            Shape::HeadRuler(HeadRuler::new(crown, chin, ground)?)
+        }
         _ => return Err(LumError::UnsupportedFeature("herramienta de medición")),
     })
 }

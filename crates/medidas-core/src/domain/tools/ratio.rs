@@ -78,11 +78,18 @@ fn magnitude(
     if matches!(m.shape(), Shape::Ratio(_)) {
         return Err(DomainError::NestedRatio);
     }
-    let (mag, est) = match m.shape().raw(doc)? {
+    // Las longitudes (incluida la estatura de una regla de cabezas, que no
+    // depende del mentón) salen de `length_px`; el resto, de su lectura.
+    let raw = match m.shape().length_px(doc.marking_error_px()) {
+        Some((px, sigma)) => RawReading::Length { px, sigma },
+        None => m.shape().raw(doc)?,
+    };
+    let (mag, est) = match raw {
         RawReading::Length { px, sigma } => (
             Magnitude::Spatial(Dimension::Length),
             Estimate::new(px, sigma),
         ),
+        RawReading::HeadRuler { stature, .. } => (Magnitude::Spatial(Dimension::Length), stature),
         RawReading::Rectangle {
             width,
             height,

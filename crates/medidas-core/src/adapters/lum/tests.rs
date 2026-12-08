@@ -14,6 +14,12 @@ fn p(x: f64, y: f64) -> Point {
 
 /// Documento que usa todas las variantes que el formato debe conservar.
 fn full_document() -> Document {
+    document(true)
+}
+
+/// Documento con todas las variantes; sin regla de cabezas si
+/// `head_ruler` es falso (lo que cabía en la versión 1).
+fn document(head_ruler: bool) -> Document {
     let mut ed = Editor::new();
     ed.set_marking_error(2.25).unwrap();
     let a = ed
@@ -63,7 +69,9 @@ fn full_document() -> Document {
     for kind in ToolKind::ALL {
         let pts = match kind {
             ToolKind::Ratio => continue,
+            ToolKind::HeadRuler if !head_ruler => continue,
             ToolKind::Angle => vec![p(10.0, 0.0), p(0.0, 0.0), p(0.0, 10.0)],
+            ToolKind::HeadRuler => vec![p(3.0, 1.0), p(4.5, 30.25), p(2.0, 240.0)],
             ToolKind::Polyline => vec![p(0.0, 0.0), p(1.0, 1.0), p(2.0, 0.5), p(-3.0, 7.0)],
             _ => vec![p(1.5, 2.5), p(100.0, -20.0)],
         };
@@ -97,7 +105,7 @@ fn fix_crc(mut bytes: Vec<u8>) -> Vec<u8> {
     bytes
 }
 
-/// Cabecera v1 + next_id + error de marcado, sin CRC.
+/// Cabecera de la versión dada + next_id + error de marcado, sin CRC.
 fn header(version: u16) -> Vec<u8> {
     let mut v = MAGIC.to_vec();
     v.extend_from_slice(&version.to_le_bytes());
@@ -231,7 +239,12 @@ fn absurd_declared_sizes_fail_without_allocating() {
 /// Documento de una imagen con nombre «a», sin referencias ni unidades, con
 /// los registros de medida dados y bytes de imagen `[7, 7]`.
 fn one_image(measurements: &[u8], count: u32, image_len: u64) -> Vec<u8> {
-    let mut v = header(1);
+    one_image_v(1, measurements, count, image_len)
+}
+
+/// Como [`one_image`], declarando la versión `version`.
+fn one_image_v(version: u16, measurements: &[u8], count: u32, image_len: u64) -> Vec<u8> {
+    let mut v = header(version);
     image_prefix(&mut v, 1);
     v.push(b'a');
     v.extend_from_slice(&10u32.to_le_bytes());
@@ -300,6 +313,61 @@ fn malformed_records_are_typed_errors() {
         decode(&one_image(&rec, 1, 1)),
         Err(LumError::Corrupt(_))
     ));
+}
+
+#[test]
+fn writes_the_newest_version() {
+    let bytes = encode(&full_document());
+    assert_eq!(FORMAT_VERSION, 2);
+    assert_eq!(u16::from_le_bytes([bytes[8], bytes[9]]), FORMAT_VERSION);
+}
+
+#[test]
+fn head_ruler_round_trips_in_v2() {
+    let mut ed = Editor::new();
+    let img = ed.add_image("a", vec![1, 2, 3], 100, 300).unwrap();
+    let pts = vec![p(10.0, 5.5), p(12.25, 40.0), p(9.0, 290.0)];
+    let id = ed
+        .add_measurement(
+            img,
+            Shape::from_points(ToolKind::HeadRuler, pts.clone()).unwrap(),
+        )
+        .unwrap();
+    let doc = ed.document().clone();
+    let back = decode(&encode(&doc)).unwrap();
+    assert_eq!(back, doc);
+    let m = back.image(img).unwrap().measurement(id).unwrap();
+    assert_eq!(m.shape().kind(), ToolKind::HeadRuler);
+    assert_eq!(m.shape().points(), &pts[..]);
+    assert_eq!(back.evaluate(img, id), doc.evaluate(img, id));
+
+    // Registro hecho a mano: tipo 6, 48 bytes, tres puntos.
+    let rec = measurement_record(6, 48, &points(&[0.0, 0.0, 0.0, 25.0, 0.0, 200.0]));
+    let doc = decode(&one_image_v(2, &rec, 1, 2)).unwrap();
+    let img = doc.image(ImageId::from_raw(1)).unwrap();
+    assert_eq!(img.measurements()[0].shape().kind(), ToolKind::HeadRuler);
+}
+
+#[test]
+fn v1_file_with_head_ruler_record_is_rejected() {
+    let rec = measurement_record(6, 48, &points(&[0.0, 0.0, 0.0, 25.0, 0.0, 200.0]));
+    assert!(matches!(
+        decode(&one_image_v(1, &rec, 1, 2)),
+        Err(LumError::UnsupportedFeature(_))
+    ));
+}
+
+/// Un archivo v1 completo (todas las herramientas de v1, calibración,
+/// unidades, transferencia) se sigue abriendo igual: la disposición del
+/// cuerpo no cambió, así que basta con declarar la versión 1 en la cabecera
+/// de lo que escribe esta versión para obtener un v1 auténtico.
+#[test]
+fn v1_file_still_opens() {
+    let doc = document(false);
+    let mut bytes = encode(&doc);
+    bytes[8..10].copy_from_slice(&1u16.to_le_bytes());
+    let back = decode(&fix_crc(bytes)).unwrap();
+    assert_eq!(back, doc);
 }
 
 #[test]

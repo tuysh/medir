@@ -14,6 +14,7 @@
 
 mod angle;
 mod distance;
+mod head_ruler;
 mod polyline;
 mod projected;
 mod ratio;
@@ -21,12 +22,13 @@ mod rectangle;
 
 pub use angle::Angle;
 pub use distance::Distance;
+pub use head_ruler::HeadRuler;
 pub use polyline::Polyline;
 pub use projected::{Axis, Projected};
 pub use ratio::Ratio;
 pub use rectangle::Rectangle;
 
-use super::calibration::MAX_PATH_POINTS;
+use super::calibration::{path_sigma, MAX_PATH_POINTS};
 use super::{Document, DomainError, Estimate, MeasurementId, Point};
 
 /// Tipo de herramienta, sin datos: para la barra de herramientas y para
@@ -39,6 +41,7 @@ pub enum ToolKind {
     Height,
     Width,
     Rectangle,
+    HeadRuler,
     Ratio,
 }
 
@@ -52,13 +55,14 @@ pub enum ToolInput {
 }
 
 impl ToolKind {
-    pub const ALL: [ToolKind; 7] = [
+    pub const ALL: [ToolKind; 8] = [
         ToolKind::Distance,
         ToolKind::Polyline,
         ToolKind::Angle,
         ToolKind::Height,
         ToolKind::Width,
         ToolKind::Rectangle,
+        ToolKind::HeadRuler,
         ToolKind::Ratio,
     ];
 
@@ -71,6 +75,7 @@ impl ToolKind {
             ToolKind::Height => "Altura",
             ToolKind::Width => "Anchura",
             ToolKind::Rectangle => "Rectángulo",
+            ToolKind::HeadRuler => "Regla de cabezas",
             ToolKind::Ratio => "Proporción",
         }
     }
@@ -80,7 +85,7 @@ impl ToolKind {
             ToolKind::Distance | ToolKind::Height | ToolKind::Width | ToolKind::Rectangle => {
                 ToolInput::Points { min: 2, max: 2 }
             }
-            ToolKind::Angle => ToolInput::Points { min: 3, max: 3 },
+            ToolKind::Angle | ToolKind::HeadRuler => ToolInput::Points { min: 3, max: 3 },
             ToolKind::Polyline => ToolInput::Points {
                 min: 2,
                 max: MAX_PATH_POINTS,
@@ -98,6 +103,7 @@ pub enum Shape {
     Angle(Angle),
     Projected(Projected),
     Rectangle(Rectangle),
+    HeadRuler(HeadRuler),
     Ratio(Ratio),
 }
 
@@ -105,9 +111,23 @@ pub enum Shape {
 /// Los `sigma` son la desviación estimada (px) por el error de marcado.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum RawReading {
-    Length { px: f64, sigma: f64 },
+    Length {
+        px: f64,
+        sigma: f64,
+    },
     Angle(Estimate),
-    Rectangle { width: f64, height: f64, sigma: f64 },
+    Rectangle {
+        width: f64,
+        height: f64,
+        sigma: f64,
+    },
+    /// Regla de cabezas: estatura y cabeza en px (margen ± = σ) y cabezas
+    /// (adimensional, con la propagación correlacionada de la coronilla).
+    HeadRuler {
+        stature: Estimate,
+        head: Estimate,
+        heads: Estimate,
+    },
     Ratio(Estimate),
 }
 
@@ -138,6 +158,10 @@ impl Shape {
                 let [a, b] = exactly(&points)?;
                 Shape::Rectangle(Rectangle::new(a, b)?)
             }
+            ToolKind::HeadRuler => {
+                let [crown, chin, ground] = exactly(&points)?;
+                Shape::HeadRuler(HeadRuler::new(crown, chin, ground)?)
+            }
             ToolKind::Ratio => return Err(DomainError::NotPointBased),
         })
     }
@@ -157,6 +181,7 @@ impl Shape {
                 Axis::Horizontal => ToolKind::Width,
             },
             Shape::Rectangle(_) => ToolKind::Rectangle,
+            Shape::HeadRuler(_) => ToolKind::HeadRuler,
             Shape::Ratio(_) => ToolKind::Ratio,
         }
     }
@@ -169,6 +194,7 @@ impl Shape {
             Shape::Angle(t) => t.points(),
             Shape::Projected(t) => t.points(),
             Shape::Rectangle(t) => t.points(),
+            Shape::HeadRuler(t) => t.points(),
             Shape::Ratio(_) => &[],
         }
     }
@@ -181,12 +207,18 @@ impl Shape {
             Shape::Angle(t) => t.set_point(index, p),
             Shape::Projected(t) => t.set_point(index, p),
             Shape::Rectangle(t) => t.set_point(index, p),
+            Shape::HeadRuler(t) => t.set_point(index, p),
             Shape::Ratio(_) => Err(DomainError::PointIndexOutOfRange { index, len: 0 }),
         }
     }
 
     /// Longitud en píxeles y su desviación, si la forma es una longitud.
+    /// La regla de cabezas cuenta como longitud por su estatura, que está
+    /// definida aunque el mentón esté mal colocado.
     pub(crate) fn length_px(&self, marking_error_px: f64) -> Option<(f64, f64)> {
+        if let Shape::HeadRuler(t) = self {
+            return Some((t.stature_px(), path_sigma(marking_error_px, 2)));
+        }
         match self.raw_geometry(marking_error_px) {
             Some(Ok(RawReading::Length { px, sigma })) => Some((px, sigma)),
             _ => None,
@@ -203,6 +235,7 @@ impl Shape {
             Shape::Angle(t) => t.raw(e),
             Shape::Projected(t) => Ok(t.raw(e)),
             Shape::Rectangle(t) => Ok(t.raw(e)),
+            Shape::HeadRuler(t) => t.raw(e),
             Shape::Ratio(_) => return None,
         })
     }
@@ -300,6 +333,27 @@ mod tests {
             }))
         );
         assert_eq!(r.length_px(e), None);
+    }
+
+    #[test]
+    fn head_ruler_is_a_length_by_its_stature() {
+        let pts = vec![p(0.0, 0.0), p(0.0, 25.0), p(0.0, 200.0)];
+        let mut s = Shape::from_points(ToolKind::HeadRuler, pts).unwrap();
+        assert_eq!(s.kind(), ToolKind::HeadRuler);
+        assert_eq!(s.length_px(0.0), Some((200.0, 0.0)));
+        let (_, sigma) = s.length_px(1.0).unwrap();
+        assert!((sigma - 2f64.sqrt()).abs() < 1e-12);
+        let Some(Ok(RawReading::HeadRuler { heads, .. })) = s.raw_geometry(0.0) else {
+            panic!("se esperaba una regla");
+        };
+        assert_eq!(heads, Estimate::exact(8.0));
+        // Mentón fuera de sitio: la lectura falla, la estatura sigue.
+        s.set_point(1, p(0.0, 300.0)).unwrap();
+        assert_eq!(
+            s.raw_geometry(0.0),
+            Some(Err(DomainError::DegenerateHeadRuler))
+        );
+        assert_eq!(s.length_px(0.0), Some((200.0, 0.0)));
     }
 
     #[test]

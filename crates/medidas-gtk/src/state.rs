@@ -19,7 +19,7 @@ pub enum Tool {
 
 impl Tool {
     /// Orden de la paleta.
-    pub const ALL: [Tool; 9] = [
+    pub const ALL: [Tool; 10] = [
         Tool::Select,
         Tool::Calibrate,
         Tool::Measure(ToolKind::Distance),
@@ -28,6 +28,8 @@ impl Tool {
         Tool::Measure(ToolKind::Height),
         Tool::Measure(ToolKind::Width),
         Tool::Measure(ToolKind::Rectangle),
+        // TODO(regla de cabezas, UI): posición provisional en la paleta.
+        Tool::Measure(ToolKind::HeadRuler),
         Tool::Measure(ToolKind::Ratio),
     ];
 
@@ -50,6 +52,7 @@ impl Tool {
             Tool::Measure(ToolKind::Height) => 'h',
             Tool::Measure(ToolKind::Width) => 'w',
             Tool::Measure(ToolKind::Rectangle) => 'r',
+            Tool::Measure(ToolKind::HeadRuler) => 'k', // TODO(regla de cabezas, UI)
             Tool::Measure(ToolKind::Ratio) => 'o',
         }
     }

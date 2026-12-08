@@ -226,6 +226,13 @@ fn draw(cr: &cairo::Context, tool: Tool, w: f64, h: f64, c: &gdk::RGBA) {
             dot(3.5, 5.0);
             dot(16.5, 15.0);
         }
+        Tool::Measure(ToolKind::HeadRuler) => {
+            // TODO(regla de cabezas, UI): icono provisional (eje con marcas).
+            line(&[(10.0, 3.0), (10.0, 17.0)]);
+            for y in [3.0, 7.7, 12.3, 17.0] {
+                line(&[(7.0, y), (13.0, y)]);
+            }
+        }
         Tool::Measure(ToolKind::Ratio) => {
             dot(10.0, 4.5);
             line(&[(3.5, 10.0), (16.5, 10.0)]);

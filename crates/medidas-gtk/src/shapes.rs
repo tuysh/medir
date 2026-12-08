@@ -59,6 +59,9 @@ pub fn outline(shape: &Shape) -> Vec<Stroke> {
                 closed: true,
             }]
         }
+        // TODO(regla de cabezas, UI): provisional, solo el eje coronilla→suelo; faltan
+        // las marcas de cada cabeza y la guía del mentón.
+        Shape::HeadRuler(r) => vec![Stroke::main(vec![r.crown(), r.ground()])],
         Shape::Ratio(_) => Vec::new(),
         // `Shape` no es `non_exhaustive`, pero un trazo vacío es lo seguro
         // si algún día se añade una variante sin puntos.
@@ -75,6 +78,8 @@ pub fn label_anchor(shape: &Shape) -> Option<Point> {
         }
         Shape::Polyline(p) => Some(path_midpoint(p.points())),
         Shape::Angle(a) => Some(a.points()[1]),
+        // TODO(regla de cabezas, UI): ancla provisional en mitad del eje.
+        Shape::HeadRuler(r) => Some(mid(r.crown(), r.ground())),
         Shape::Rectangle(r) => {
             let [a, b] = [r.points()[0], r.points()[1]];
             Some(Point::new((a.x + b.x) / 2.0, a.y.min(b.y)))

@@ -27,7 +27,8 @@ pub use image::{ImageBytes, ImageParts, ReferenceImage};
 pub use measurement::{Measurement, Reading};
 pub use presets::{Canon, Preset, PresetFamily, PresetValue};
 pub use tools::{
-    Angle, Axis, Distance, Polyline, Projected, Ratio, Rectangle, Shape, ToolInput, ToolKind,
+    Angle, Axis, Distance, HeadRuler, Polyline, Projected, Ratio, Rectangle, Shape, ToolInput,
+    ToolKind,
 };
 pub use units::{
     decimals_for, decimals_for_value, format_number, CustomUnit, Dimension, Estimate, LengthUnit,

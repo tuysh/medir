@@ -339,9 +339,10 @@ impl Editor {
         self.add_reference(image, preset.source(), path, length)
     }
 
-    /// Usa una medida existente de longitud (distancia, polilínea o
-    /// altura/anchura) como referencia: p. ej. una polilínea «altura del
-    /// cuerpo» como estatura del personaje. La medida no se modifica.
+    /// Usa una medida existente de longitud (distancia, polilínea,
+    /// altura/anchura o la estatura de una regla de cabezas) como
+    /// referencia: p. ej. una polilínea «altura del cuerpo» como estatura
+    /// del personaje. La medida no se modifica.
     pub fn add_reference_from_measurement(
         &mut self,
         image: ImageId,
@@ -607,6 +608,8 @@ fn length_path(shape: &Shape) -> Result<Vec<Point>, DomainError> {
             };
             Ok(vec![a, end])
         }
+        // La estatura: eje coronilla→suelo.
+        Shape::HeadRuler(r) => Ok(vec![r.crown(), r.ground()]),
         _ => Err(DomainError::NotALength),
     }
 }
