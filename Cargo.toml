@@ -7,6 +7,7 @@ version = "0.1.0"
 edition = "2021"
 # gtk4-rs 0.11 (pango-sys) exige 1.92; el distrobox usa rustup (cargo-box).
 rust-version = "1.92"
+license = "MPL-2.0"
 
 [profile.release]
 # Binario pequeño: menos código residente en memoria.

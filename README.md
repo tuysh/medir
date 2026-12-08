@@ -65,3 +65,7 @@ Los binarios los genera GitHub Actions (`.github/workflows/release.yml`):
 Cada push y pull request pasa además por `.github/workflows/ci.yml`: formato,
 clippy, tests (también los de interfaz, sobre Xvfb) y los tests del núcleo en
 Windows.
+
+## Licencia
+
+[MPL-2.0](LICENSE).

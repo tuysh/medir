@@ -4,6 +4,7 @@ description = "Interfaz GTK 4 de la aplicación de medidas"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 
 [[bin]]
 name = "medidas-lun"

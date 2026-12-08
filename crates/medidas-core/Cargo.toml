@@ -4,6 +4,7 @@ description = "Núcleo de la aplicación de medidas: dominio, casos de uso y for
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 
 # Sin dependencias a propósito: el núcleo es Rust puro y debe compilar sin
 # librerías de sistema. CRC32, codificación binaria y guardado atómico se
