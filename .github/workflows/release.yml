@@ -108,12 +108,12 @@ jobs:
             mingw-w64-ucrt-x86_64-gcc
             mingw-w64-ucrt-x86_64-pkgconf
             mingw-w64-ucrt-x86_64-rust
-            mingw-w64-ucrt-x86_64-ntldd
             mingw-w64-ucrt-x86_64-webp-pixbuf-loader
             zip
 
-      # Compila, reúne DLL y datos, comprueba con ntldd y un PATH limpio que
-      # no falta ninguna DLL, y genera el zip.
+      # Compila, reúne DLL (importaciones leídas con objdump) y datos,
+      # comprueba que toda DLL importada está en el paquete o es de Windows,
+      # y genera el zip.
       - name: Generar paquete
         run: scripts/build-windows.sh
 
@@ -122,8 +122,17 @@ jobs:
       - name: Prueba de humo
         shell: pwsh
         run: |
+          $dir = Resolve-Path "dist/medidas-lun-windows"
+          $files = Get-ChildItem $dir -Recurse -File
+          $total = ($files | Measure-Object Length -Sum).Sum
+          Write-Output ("Paquete: {0} archivos, {1:N1} MB" -f $files.Count, ($total / 1MB))
+          Get-ChildItem dist/*.zip | ForEach-Object { Write-Output ("{0}: {1:N1} MB" -f $_.Name, ($_.Length / 1MB)) }
+          $files | Sort-Object Length -Descending | ForEach-Object {
+            "{0,10:N0} KB  {1}" -f ($_.Length / 1KB), $_.FullName.Substring($dir.Path.Length + 1)
+          }
+
           $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
-          $exe = Join-Path (Resolve-Path "dist/medidas-lun-windows") "medidas-lun.exe"
+          $exe = Join-Path $dir "medidas-lun.exe"
           $err = Join-Path $env:RUNNER_TEMP "smoke-err.txt"
           $out = Join-Path $env:RUNNER_TEMP "smoke-out.txt"
           $p = Start-Process -FilePath $exe -WorkingDirectory $env:RUNNER_TEMP -PassThru `

@@ -4,7 +4,9 @@
 # dist/medidas-lun-<versión>-windows-x86_64.zip.
 #
 # Se ejecuta en el bash de MSYS2, entorno UCRT64, con estos paquetes:
-#   mingw-w64-ucrt-x86_64-{gtk4,gcc,pkgconf,rust,ntldd,webp-pixbuf-loader} zip
+#   mingw-w64-ucrt-x86_64-{gtk4,gcc,pkgconf,rust,webp-pixbuf-loader} zip
+# (`objdump`, que lee las importaciones de cada DLL, viene con binutils, que
+# instala gcc.)
 # Rust es el de MSYS2 (mismo CRT, UCRT, y mismo gcc que las DLL de GTK);
 # cargo rechaza compilar si es anterior al `rust-version` del workspace.
 #
@@ -53,7 +55,8 @@ done
 # Sin argumentos listaría todos los del sistema: si no hay ninguno que
 # copiar, la caché queda vacía (solo los formatos integrados).
 if [ "${#loaders[@]}" -gt 0 ]; then
-    "$PREFIX/bin/gdk-pixbuf-query-loaders.exe" "${loaders[@]}" >"$OUT/$PIXBUF_REL/loaders.cache"
+    # Un .exe nativo escribe CRLF en la tubería; la caché va con LF.
+    "$PREFIX/bin/gdk-pixbuf-query-loaders.exe" "${loaders[@]}" | tr -d '\r' >"$OUT/$PIXBUF_REL/loaders.cache"
 else
     : >"$OUT/$PIXBUF_REL/loaders.cache"
 fi
@@ -62,22 +65,73 @@ if grep -qE '^"[A-Za-z]:' "$OUT/$PIXBUF_REL/loaders.cache"; then
     exit 1
 fi
 
-# ----- DLL: recorrido recursivo con ntldd -----
-# Se copian las que vienen de $PREFIX/bin; las de Windows se quedan fuera.
-collect_dlls() {
-    ntldd -R "$@" | tr -d '\r' | sed -n 's/^[[:space:]]*\([^[:space:]]*\) => \(.*\) (0x[0-9a-fA-F]*)$/\2/p' |
-        while IFS= read -r win; do
-            cygpath -u "$win"
-        done | sort -u
-}
-prefix_bin="${PREFIX,,}/bin/"
-mapfile -t dlls < <(collect_dlls "$OUT/$BIN.exe" "${loaders[@]}")
-for dll in "${dlls[@]}"; do
-    lower="${dll,,}"
-    if [ "${lower#"$prefix_bin"}" != "$lower" ]; then
-        cp "$dll" "$OUT/"
+# ----- DLL: recorrido de dependencias -----
+# Se leen las importaciones de cada PE con `objdump -p` (solo la tabla de
+# importación normal: las de carga diferida son opcionales) y se resuelven
+# por nombre, sin depender de PATH ni del orden de búsqueda de ninguna
+# herramienta: si la DLL está en $PREFIX/bin se copia al paquete y se
+# recorren a su vez sus importaciones; si es de Windows (System32 o un
+# conjunto de API api-ms-*/ext-ms-*) se deja fuera.
+SYS32="$(cygpath -S)"
+
+# imports <pe>: nombres de las DLL que importa directamente. Falla si
+# objdump no puede leer el archivo o no encuentra ninguna importación (todo
+# PE de Windows importa al menos KERNEL32.dll): así un cambio de formato de
+# objdump no hace pasar la comprobación en vacío.
+imports() {
+    local dump names
+    if ! dump="$(objdump -p "$1")"; then
+        echo "ERROR: objdump no pudo leer $1" >&2
+        return 1
     fi
+    names="$(tr -d '\r' <<<"$dump" | awk '
+        /^The Import Tables/ { on = 1; next }
+        /^The / || /^There / { on = 0 }
+        on && $1 == "DLL" && $2 == "Name:" { print $3 }')"
+    if [ -z "$names" ]; then
+        echo "ERROR: no se encontraron importaciones en $1. Cabeceras de objdump:" >&2
+        grep -E '^(The|There) ' <<<"$dump" | sed 's/^/  /' >&2
+        return 1
+    fi
+    printf '%s\n' "$names"
+}
+
+# is_system <dll>: es de Windows. NTFS no distingue mayúsculas, así que la
+# prueba de existencia en System32 vale para «KERNEL32.dll» o «kernel32.dll».
+is_system() {
+    case "${1,,}" in api-ms-* | ext-ms-*) return 0 ;; esac
+    [ -f "$SYS32/$1" ]
+}
+
+declare -A seen=()
+queue=("$OUT/$BIN.exe")
+for f in "$OUT/$PIXBUF_REL/loaders"/*.dll; do
+    [ -e "$f" ] && queue+=("$f")
 done
+unresolved=()
+while [ "${#queue[@]}" -gt 0 ]; do
+    pe="${queue[0]}"
+    queue=("${queue[@]:1}")
+    list="$(imports "$pe")" || exit 1
+    mapfile -t names <<<"$list"
+    for dll in "${names[@]}"; do
+        key="${dll,,}"
+        [ -z "${seen[$key]:-}" ] || continue
+        seen[$key]=1
+        if [ -f "$PREFIX/bin/$dll" ]; then
+            cp "$PREFIX/bin/$dll" "$OUT/"
+            queue+=("$OUT/$dll")
+        elif ! is_system "$dll"; then
+            unresolved+=("$dll (importada por $(basename "$pe"))")
+        fi
+    done
+done
+if [ "${#unresolved[@]}" -gt 0 ]; then
+    echo "DLL que no están ni en $PREFIX/bin ni en Windows:" >&2
+    printf '  %s\n' "${unresolved[@]}" >&2
+    exit 1
+fi
+echo "Copiadas $(find "$OUT" -maxdepth 1 -iname '*.dll' | wc -l) DLL de $PREFIX/bin."
 
 # ----- Datos de ejecución -----
 # Esquemas de GSettings de GTK 4 (sin ellos GTK aborta al consultarlos).
@@ -109,40 +163,37 @@ for dll in "$OUT"/*.dll "$OUT/$PIXBUF_REL/loaders"/*.dll; do
     fi
 done
 
-# ----- Comprobación: ninguna DLL sin resolver con el PATH limpio -----
-# Solo la carpeta del paquete y Windows: cualquier DLL que se resuelva en
-# otro sitio (MSYS2, Git, etc.) o que no se encuentre es un error.
+# ----- Comprobación final -----
+# Invariante del paquete, independiente de la recogida anterior: toda DLL
+# que importe un binario DEL PAQUETE (el .exe, sus DLL y los cargadores)
+# está en la raíz del paquete o es de Windows. No se recorren las DLL de
+# Windows: sus dependencias son cosa del sistema.
 check_bundle() {
-    local report bad=0 sysroot out_unix
-    sysroot="$(cygpath -u "${SYSTEMROOT:-C:\\Windows}")"
-    out_unix="$(cygpath -u "$OUT")"
-    report="$(cd "$OUT" && PATH="$sysroot/System32:$sysroot" "$PREFIX/bin/ntldd.exe" -R "$BIN.exe" "$PIXBUF_REL"/loaders/*.dll | tr -d '\r')"
-    while IFS= read -r line; do
-        name="$(sed -n 's/^[[:space:]]*\([^[:space:]]*\) => .*/\1/p' <<<"$line")"
-        [ -n "$name" ] || continue
-        case "${name,,}" in api-ms-* | ext-ms-*) continue ;; esac
-        if [[ "$line" == *"=> not found"* ]]; then
-            echo "FALTA: $name" >&2
+    local bad=0 pe dll list
+    for pe in "$OUT"/*.exe "$OUT"/*.dll "$OUT/$PIXBUF_REL/loaders"/*.dll; do
+        [ -e "$pe" ] || continue
+        list="$(imports "$pe")" || return 1
+        while IFS= read -r dll; do
+            if [ -f "$OUT/$dll" ] || is_system "$dll"; then
+                continue
+            fi
+            echo "FALTA: $dll (importada por ${pe#"$OUT"/})" >&2
             bad=1
-            continue
-        fi
-        path="$(sed -n 's/^.* => \(.*\) (0x[0-9a-fA-F]*)$/\1/p' <<<"$line")"
-        path="$(cygpath -u "$path")"
-        case "${path,,}" in
-            "${out_unix,,}"/* | "${sysroot,,}"/*) ;;
-            *)
-                echo "FUERA DEL PAQUETE: $name => $path" >&2
-                bad=1
-                ;;
-        esac
-    done <<<"$report"
+        done <<<"$list"
+    done
     return "$bad"
 }
 if ! check_bundle; then
     echo "El paquete no es autosuficiente." >&2
     exit 1
 fi
-echo "Dependencias resueltas: $(find "$OUT" -maxdepth 1 -name '*.dll' | wc -l) DLL en el paquete."
+
+echo "Cargadores de gdk-pixbuf:"
+find "$OUT/$PIXBUF_REL/loaders" -name '*.dll' -printf '  %f\n'
+echo "loaders.cache (rutas):"
+grep '\.dll"$' "$OUT/$PIXBUF_REL/loaders.cache" | sed 's/^/  /' || echo "  (ninguna: solo formatos integrados)"
+echo "Licencias copiadas: $(find "$OUT/licenses" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | wc -l)"
+echo "Paquete: $(find "$OUT" -type f | wc -l) archivos, $(du -sh "$OUT" | cut -f1)"
 
 # ----- Zip -----
 (cd "$DIST" && zip -q -r -9 "$(basename "$ZIP")" "$NAME")
