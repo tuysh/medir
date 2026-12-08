@@ -371,6 +371,41 @@ fn v1_file_still_opens() {
 }
 
 #[test]
+fn malformed_head_ruler_records_are_typed_errors() {
+    let good = points(&[0.0, 0.0, 0.0, 25.0, 0.0, 200.0]);
+    // Longitud declarada corta: el lector de 3 puntos se sale del registro.
+    let short = measurement_record(6, 40, &good);
+    assert!(matches!(
+        decode(&one_image_v(2, &short, 1, 2)),
+        Err(LumError::Corrupt(_))
+    ));
+    // Longitud declarada larga.
+    let long = measurement_record(6, 56, &[good.clone(), vec![0; 8]].concat());
+    assert!(matches!(
+        decode(&one_image_v(2, &long, 1, 2)),
+        Err(LumError::Corrupt(_))
+    ));
+    // Carga truncada al final del archivo.
+    let cut = measurement_record(6, 48, &good[..24]);
+    assert!(decode(&one_image_v(2, &cut, 1, 2)).is_err());
+    // Punto no finito.
+    let nan = measurement_record(6, 48, &points(&[0.0, 0.0, f64::NAN, 25.0, 0.0, 200.0]));
+    assert!(matches!(
+        decode(&one_image_v(2, &nan, 1, 2)),
+        Err(LumError::Invalid(DomainError::InvalidPoint))
+    ));
+    // Regla degenerada (mentón bajo el suelo): se abre, como al arrastrar.
+    let degenerate = measurement_record(6, 48, &points(&[0.0, 0.0, 0.0, 300.0, 0.0, 200.0]));
+    assert!(decode(&one_image_v(2, &degenerate, 1, 2)).is_ok());
+    // Registro desconocido también en v2.
+    let unknown = measurement_record(7, 48, &good);
+    assert!(matches!(
+        decode(&one_image_v(2, &unknown, 1, 2)),
+        Err(LumError::UnsupportedFeature(_))
+    ));
+}
+
+#[test]
 fn trailing_garbage_is_rejected() {
     let mut bytes = encode(&full_document());
     let crc_at = bytes.len() - 4;

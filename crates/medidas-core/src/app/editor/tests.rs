@@ -557,6 +557,56 @@ fn head_ruler_in_custom_units() {
     assert_eq!(head.value, 1.0);
 }
 
+/// En cm con error de marcado y escala con tolerancia: la estatura y la
+/// cabeza llevan la incertidumbre de escala una sola vez (igual que una
+/// distancia con los mismos extremos) y las cabezas no la llevan (la escala
+/// se cancela en el cociente).
+#[test]
+fn head_ruler_margins_in_calibrated_units() {
+    let (mut ed, img) = editor_with_image();
+    ed.set_marking_error(1.5).unwrap();
+    ed.add_reference(
+        img,
+        ReferenceSource::CharacterHeight,
+        vec![p(0.0, 0.0), p(0.0, 400.0)],
+        RealLength::with_tolerance(200.0, 6.0, LengthUnit::Centimeter).unwrap(),
+    )
+    .unwrap();
+    let ruler = head_ruler(&mut ed, img, [p(10.0, 0.0), p(10.0, 30.0), p(10.0, 240.0)]);
+    let stature_d = distance(&mut ed, img, p(10.0, 0.0), p(10.0, 240.0));
+    let head_d = distance(&mut ed, img, p(10.0, 0.0), p(10.0, 30.0));
+    let px_heads = match ed.document().evaluate(img, ruler).unwrap() {
+        Reading::HeadRuler { heads, .. } => heads,
+        other => panic!("{other:?}"),
+    };
+    ed.set_display_unit(img, Unit::Length(LengthUnit::Centimeter))
+        .unwrap();
+    let doc = ed.document();
+    let Reading::HeadRuler {
+        heads,
+        stature,
+        head,
+    } = doc.evaluate(img, ruler).unwrap()
+    else {
+        panic!("se esperaba una regla");
+    };
+    let Reading::Length(sd) = doc.evaluate(img, stature_d).unwrap() else {
+        panic!()
+    };
+    let Reading::Length(hd) = doc.evaluate(img, head_d).unwrap() else {
+        panic!()
+    };
+    assert_eq!(stature.symbol, "cm");
+    assert!((stature.value - sd.value).abs() < 1e-9);
+    assert!((stature.margin - sd.margin).abs() < 1e-9);
+    assert!((head.value - hd.value).abs() < 1e-9);
+    assert!((head.margin - hd.margin).abs() < 1e-9);
+    // Las cabezas no cambian al calibrar ni al cambiar de unidad.
+    assert_eq!(heads, px_heads);
+    assert!((heads.value - 8.0).abs() < 1e-12);
+    assert!(heads.margin > 0.0);
+}
+
 #[test]
 fn transfer_scale_between_images() {
     let (mut ed, a) = editor_with_image();
