@@ -315,11 +315,28 @@ fn malformed_records_are_typed_errors() {
     ));
 }
 
+fn declared_version(bytes: &[u8]) -> u16 {
+    u16::from_le_bytes([bytes[8], bytes[9]])
+}
+
+/// Se escribe la menor versión que representa el documento: v1 sin reglas
+/// de cabezas (lo abren las versiones anteriores de la app), v2 con alguna.
 #[test]
-fn writes_the_newest_version() {
-    let bytes = encode(&full_document());
+fn writes_the_minimum_version() {
     assert_eq!(FORMAT_VERSION, 2);
-    assert_eq!(u16::from_le_bytes([bytes[8], bytes[9]]), FORMAT_VERSION);
+    assert_eq!(declared_version(&encode(&Document::new())), 1);
+    assert_eq!(declared_version(&encode(&document(false))), 1);
+    assert_eq!(declared_version(&encode(&full_document())), 2);
+    // Borrar la única regla vuelve a v1.
+    let mut ed = Editor::new();
+    let img = ed.add_image("a", vec![1], 10, 10).unwrap();
+    let pts = vec![p(0.0, 0.0), p(0.0, 2.0), p(0.0, 9.0)];
+    let id = ed
+        .add_measurement(img, Shape::from_points(ToolKind::HeadRuler, pts).unwrap())
+        .unwrap();
+    assert_eq!(declared_version(&encode(ed.document())), 2);
+    ed.remove_measurement(img, id).unwrap();
+    assert_eq!(declared_version(&encode(ed.document())), 1);
 }
 
 #[test]
@@ -357,17 +374,53 @@ fn v1_file_with_head_ruler_record_is_rejected() {
     ));
 }
 
-/// Un archivo v1 completo (todas las herramientas de v1, calibración,
-/// unidades, transferencia) se sigue abriendo igual: la disposición del
-/// cuerpo no cambió, así que basta con declarar la versión 1 en la cabecera
-/// de lo que escribe esta versión para obtener un v1 auténtico.
+/// Archivo v1 auténtico, escrito por la versión publicada (commit d2c9491)
+/// con `encode(&full_document())` de entonces: todas las herramientas de
+/// v1, las cuatro clases de referencia, una unidad personalizada y
+/// transferencia de escala. Detecta cualquier cambio accidental de la
+/// disposición del cuerpo.
+const V1_FIXTURE: &[u8] = include_bytes!("../../../tests/fixtures/v1-completo.lum");
+
 #[test]
-fn v1_file_still_opens() {
-    let doc = document(false);
-    let mut bytes = encode(&doc);
-    bytes[8..10].copy_from_slice(&1u16.to_le_bytes());
-    let back = decode(&fix_crc(bytes)).unwrap();
-    assert_eq!(back, doc);
+fn real_v1_file_opens_and_saves_back_identically() {
+    assert_eq!(declared_version(V1_FIXTURE), 1);
+    let doc = decode(V1_FIXTURE).unwrap();
+
+    let [a, b] = doc.images() else {
+        panic!("se esperaban dos imágenes");
+    };
+    assert_eq!((a.name(), a.width(), a.height()), ("Heroína", 1920, 1080));
+    assert_eq!(a.references().len(), 3);
+    assert_eq!(a.custom_units().len(), 1);
+    assert_eq!(a.custom_units()[0].name(), "cabezas");
+    assert_eq!(a.display_unit(), Unit::Custom(a.custom_units()[0].id()));
+    let kinds: Vec<ToolKind> = a.measurements().iter().map(|m| m.shape().kind()).collect();
+    assert_eq!(
+        kinds,
+        [
+            ToolKind::Distance,
+            ToolKind::Polyline,
+            ToolKind::Angle,
+            ToolKind::Height,
+            ToolKind::Width,
+            ToolKind::Rectangle,
+            ToolKind::Ratio,
+        ]
+    );
+    assert_eq!(a.measurements()[0].name(), "Pierna «izquierda»");
+    assert_eq!((b.name(), b.width(), b.height()), ("Espada", 64, 32));
+    assert_eq!(b.display_unit(), Unit::Length(LengthUnit::Inch));
+    assert!(b.measurements().is_empty());
+    assert!(matches!(
+        b.references()[..],
+        [ref r] if matches!(r.source(), ReferenceSource::Transferred { .. })
+    ));
+    assert_eq!(b.bytes().as_slice(), &(0..=255u8).collect::<Vec<_>>()[..]);
+
+    // Es el mismo documento que se construye hoy sin la regla de cabezas, y
+    // al volver a guardarlo sale idéntico byte a byte (sigue siendo v1).
+    assert_eq!(doc, document(false));
+    assert_eq!(encode(&doc), V1_FIXTURE);
 }
 
 #[test]

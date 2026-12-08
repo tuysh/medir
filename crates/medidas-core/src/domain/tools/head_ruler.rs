@@ -116,6 +116,17 @@ impl HeadRuler {
     /// coronilla alarga o acorta a la vez estatura y cabeza, y el cociente
     /// cambia menos.
     pub(super) fn raw(&self, marking_error_px: f64) -> Result<RawReading, DomainError> {
+        let [stature, head, heads] = self.estimates(marking_error_px)?;
+        Ok(RawReading::HeadRuler {
+            stature,
+            head,
+            heads,
+        })
+    }
+
+    /// `[estatura, cabeza, cabezas]` con sus márgenes (px, px, adimensional);
+    /// ver [`HeadRuler::raw`] para la propagación.
+    pub(crate) fn estimates(&self, marking_error_px: f64) -> Result<[Estimate; 3], DomainError> {
         let Geometry {
             stature: l,
             head: h,
@@ -124,11 +135,11 @@ impl HeadRuler {
         let s = marking_error_px;
         let heads_sigma = s / (h * h) * (h * h + l * l + (l - h) * (l - h) + 2.0 * w2).sqrt();
         let head_sigma = s * (2.0 + 2.0 * w2 / (l * l)).sqrt();
-        Ok(RawReading::HeadRuler {
-            stature: Estimate::new(l, path_sigma(s, 2)),
-            head: Estimate::new(h, head_sigma),
-            heads: Estimate::new(l / h, heads_sigma),
-        })
+        Ok([
+            Estimate::new(l, path_sigma(s, 2)),
+            Estimate::new(h, head_sigma),
+            Estimate::new(l / h, heads_sigma),
+        ])
     }
 }
 

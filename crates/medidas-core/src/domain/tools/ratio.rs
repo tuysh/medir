@@ -37,7 +37,30 @@ impl Ratio {
     }
 
     pub(crate) fn evaluate(&self, doc: &Document) -> Result<Estimate, DomainError> {
-        let (mag_a, img_a, a) = magnitude(doc, self.numerator)?;
+        self.evaluate_as(doc, false)
+    }
+
+    /// Cuántas cabezas mide `numerador` si `denominador` es un alto de
+    /// cabeza: una regla de cabezas como denominador aporta su cabeza (no su
+    /// estatura). Con la misma regla en ambos lados se devuelven sus propias
+    /// cabezas, con el margen que tiene en cuenta que la coronilla es común
+    /// a estatura y cabeza (el cociente genérico los trataría como
+    /// independientes y sobrestimaría el margen).
+    pub(crate) fn evaluate_heads(&self, doc: &Document) -> Result<Estimate, DomainError> {
+        if self.numerator == self.denominator {
+            if let Some((_, m)) = doc.find_measurement(self.numerator) {
+                if let Shape::HeadRuler(r) = m.shape() {
+                    let [_, _, heads] = r.estimates(doc.marking_error_px())?;
+                    return Ok(heads);
+                }
+            }
+        }
+        self.evaluate_as(doc, true)
+    }
+
+    /// `head_denominator`: el denominador se lee como alto de cabeza.
+    fn evaluate_as(&self, doc: &Document, head_denominator: bool) -> Result<Estimate, DomainError> {
+        let (mag_a, img_a, a) = magnitude(doc, self.numerator, false)?;
         if self.numerator == self.denominator {
             // x/x = 1 exactamente: los errores de numerador y denominador
             // son el mismo y se cancelan por completo.
@@ -47,7 +70,7 @@ impl Ratio {
                 Err(DomainError::DivisionByZero)
             };
         }
-        let (mag_b, img_b, b) = magnitude(doc, self.denominator)?;
+        let (mag_b, img_b, b) = magnitude(doc, self.denominator, head_denominator)?;
         if mag_a != mag_b {
             return Err(DomainError::DimensionMismatch);
         }
@@ -68,9 +91,12 @@ impl Ratio {
     }
 }
 
+/// Magnitud de la medida `id`. Con `as_head`, una regla de cabezas aporta su
+/// alto de cabeza en vez de su estatura.
 fn magnitude(
     doc: &Document,
     id: MeasurementId,
+    as_head: bool,
 ) -> Result<(Magnitude, crate::domain::ImageId, Estimate), DomainError> {
     let (image, m) = doc
         .find_measurement(id)
@@ -80,15 +106,24 @@ fn magnitude(
     }
     // Las longitudes (incluida la estatura de una regla de cabezas, que no
     // depende del mentón) salen de `length_px`; el resto, de su lectura.
-    let raw = match m.shape().length_px(doc.marking_error_px()) {
-        Some((px, sigma)) => RawReading::Length { px, sigma },
-        None => m.shape().raw(doc)?,
+    let e = doc.marking_error_px();
+    let raw = match (m.shape(), m.shape().length_px(e)) {
+        (Shape::HeadRuler(r), _) if as_head => {
+            let [_, head, _] = r.estimates(e)?;
+            RawReading::Length {
+                px: head.value,
+                sigma: head.margin,
+            }
+        }
+        (_, Some((px, sigma))) => RawReading::Length { px, sigma },
+        (_, None) => m.shape().raw(doc)?,
     };
     let (mag, est) = match raw {
         RawReading::Length { px, sigma } => (
             Magnitude::Spatial(Dimension::Length),
             Estimate::new(px, sigma),
         ),
+        // No se alcanza (`length_px` intercepta las reglas); red de seguridad.
         RawReading::HeadRuler { stature, .. } => (Magnitude::Spatial(Dimension::Length), stature),
         RawReading::Rectangle {
             width,

@@ -485,11 +485,13 @@ fn head_ruler_counts_as_its_stature() {
         ed.document().height_in_heads(ruler, head).unwrap(),
         Estimate::exact(8.0)
     );
+    // Como «cabeza», la regla aporta su alto de cabeza (25 px), no su
+    // estatura: 25 × 7,5.
     let stature = ed
         .document()
         .estimate_stature(img, ruler, crate::domain::Canon::Realistic)
         .unwrap();
-    assert!((stature.value - 1500.0).abs() < 1e-9);
+    assert!((stature.value - 187.5).abs() < 1e-9);
 
     // La estatura no depende del mentón: con el mentón mal colocado la
     // regla no se evalúa, pero sigue valiendo como longitud.
@@ -538,6 +540,55 @@ fn head_ruler_counts_as_its_stature() {
         .real_length()
         .unwrap();
     assert!((len.value() - 170.0).abs() < 1e-9);
+}
+
+#[test]
+fn head_ruler_as_head_uses_its_head_height() {
+    let (mut ed, img) = editor_with_image();
+    ed.set_marking_error(1.5).unwrap();
+    let ruler = head_ruler(&mut ed, img, [p(0.0, 0.0), p(12.0, 30.0), p(5.0, 240.0)]);
+    let body = distance(&mut ed, img, p(300.0, 0.0), p(300.0, 480.0));
+    let doc = ed.document();
+    let (own, _, head_px) = head_ruler_reading(&ed, img, ruler);
+
+    // La misma regla como estatura y como cabeza: sus propias cabezas, con
+    // el margen correlacionado (no el del cociente genérico).
+    let same = doc.height_in_heads(ruler, ruler).unwrap();
+    assert!((same.value - own.value).abs() < 1e-12);
+    assert!((same.margin - own.margin).abs() < 1e-12);
+
+    // Otra medida como estatura, la regla como cabeza.
+    let h = doc.height_in_heads(body, ruler).unwrap();
+    assert!((h.value - 480.0 / head_px).abs() < 1e-9);
+    assert!(h.margin > 0.0);
+    // La regla como estatura sigue aportando su estatura.
+    let h = doc.height_in_heads(ruler, body).unwrap();
+    assert!(
+        (h.value - doc.length_in(img, ruler, Unit::Pixel).unwrap().value / 480.0).abs() < 1e-12
+    );
+
+    // Estatura estimada: alto de cabeza × canon, con margen.
+    let canon = crate::domain::Canon::Heroic;
+    let est = doc.estimate_stature(img, ruler, canon).unwrap();
+    assert!((est.value - head_px * 8.25).abs() < 1e-9);
+    assert!(est.margin > 0.0);
+
+    // Regla degenerada: como cabeza da su error; como estatura, no.
+    ed.move_point(img, ruler, 1, p(0.0, -10.0)).unwrap();
+    let doc = ed.document();
+    assert_eq!(
+        doc.estimate_stature(img, ruler, canon),
+        Err(DomainError::DegenerateHeadRuler)
+    );
+    assert_eq!(
+        doc.height_in_heads(body, ruler),
+        Err(DomainError::DegenerateHeadRuler)
+    );
+    assert_eq!(
+        doc.height_in_heads(ruler, ruler),
+        Err(DomainError::DegenerateHeadRuler)
+    );
+    assert!(doc.height_in_heads(ruler, body).is_ok());
 }
 
 #[test]

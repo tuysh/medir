@@ -1,6 +1,6 @@
 use super::calibration::{DEFAULT_MARKING_ERROR_PX, MAX_MARKING_ERROR_PX};
 use super::presets::stature_from_head;
-use super::tools::{Ratio, RawReading, ToolKind};
+use super::tools::{Ratio, RawReading, Shape, ToolKind};
 use super::{
     Calibration, Canon, Dimension, DomainError, Estimate, LengthUnit, Measurement, Quantity,
     Reading, RealLength, ReferenceImage, Unit,
@@ -237,8 +237,29 @@ impl Document {
         RealLength::with_tolerance(q.value, q.margin, unit)
     }
 
+    /// Alto de cabeza que aporta la medida `id` en `unit`: una regla de
+    /// cabezas da su cabeza (error si es degenerada); cualquier otra
+    /// longitud, su longitud.
+    fn head_length_in(
+        &self,
+        image: ImageId,
+        id: MeasurementId,
+        unit: Unit,
+    ) -> Result<Quantity<'_>, DomainError> {
+        let img = self.image(image).ok_or(DomainError::UnknownImage(image))?;
+        let m = img
+            .measurement(id)
+            .ok_or(DomainError::UnknownMeasurement(id))?;
+        if let Shape::HeadRuler(r) = m.shape() {
+            let [_, head, _] = r.estimates(self.marking_error_px)?;
+            return Ok(img.quantity(head, Dimension::Length, unit, self.marking_error_px));
+        }
+        self.length_in(image, id, unit)
+    }
+
     /// Estatura estimada a partir de una medida del alto de cabeza y un
-    /// canon, en la unidad de visualización de la imagen.
+    /// canon, en la unidad de visualización de la imagen. Una regla de
+    /// cabezas aporta su alto de cabeza, no su estatura.
     pub fn estimate_stature(
         &self,
         image: ImageId,
@@ -246,7 +267,7 @@ impl Document {
         canon: Canon,
     ) -> Result<Quantity<'_>, DomainError> {
         let img = self.image(image).ok_or(DomainError::UnknownImage(image))?;
-        let q = self.length_in(image, head, img.display_unit())?;
+        let q = self.head_length_in(image, head, img.display_unit())?;
         let s = stature_from_head(q.estimate(), canon)?;
         Ok(Quantity {
             value: s.value,
@@ -257,6 +278,8 @@ impl Document {
 
     /// Cuántas cabezas mide un personaje: medida de estatura / medida de
     /// cabeza (pueden estar en imágenes distintas si ambas están calibradas).
+    /// Una regla de cabezas aporta su estatura como `stature` y su alto de
+    /// cabeza como `head`; la misma regla en ambos da sus propias cabezas.
     pub fn height_in_heads(
         &self,
         stature: MeasurementId,
@@ -270,7 +293,7 @@ impl Document {
                 return Err(DomainError::NotALength);
             }
         }
-        Ratio::new(stature, head).evaluate(self)
+        Ratio::new(stature, head).evaluate_heads(self)
     }
 
     /// Nombre por defecto para una medida nueva: «Distancia 3».

@@ -10,8 +10,11 @@
 //! El mágico sigue la idea de PNG: el byte alto detecta transferencias de 7
 //! bits y `\r\n`/`\x1a`/`\n` detectan conversiones de fin de línea.
 //!
-//! **Migración.** La versión se lee antes que nada y siempre se escribe la
-//! más nueva ([`FORMAT_VERSION`]). Hasta ahora las versiones solo añaden
+//! **Migración.** La versión se lee antes que nada. Se escribe la menor
+//! versión capaz de representar el documento (v1 si no tiene reglas de
+//! cabezas), para que las versiones anteriores de la app sigan abriendo
+//! lo que no usa nada nuevo; [`FORMAT_VERSION`] es la más nueva que se
+//! escribe y se lee. Hasta ahora las versiones solo añaden
 //! tipos de registro, así que un único lector (`body.rs`) sirve para todas:
 //! recibe la versión del archivo y rechaza con
 //! [`LumError::UnsupportedFeature`] los registros que esa versión aún no
@@ -52,7 +55,8 @@ use crc::Crc32;
 pub const EXTENSION: &str = "lum";
 /// Número mágico del principio del archivo.
 pub const MAGIC: [u8; 8] = [0x89, b'L', b'U', b'M', b'\r', b'\n', 0x1A, b'\n'];
-/// Versión de formato que escribe esta compilación (y la más nueva que lee).
+/// Versión de formato más nueva que esta compilación escribe y lee (cada
+/// archivo se escribe con la menor que lo puede representar).
 pub const FORMAT_VERSION: u16 = 2;
 
 const HEADER_LEN: u64 = 8 + 2 + 2;
@@ -136,7 +140,7 @@ impl From<DomainError> for LumError {
 pub fn write<W: Write>(writer: W, doc: &Document) -> Result<W, LumError> {
     let mut out = Output::new(writer);
     out.put(&MAGIC)?;
-    out.u16(FORMAT_VERSION)?;
+    out.u16(body::min_version(doc))?;
     out.u16(0)?; // banderas: ninguna definida
     body::write_body(&mut out, doc)?;
     out.finish()

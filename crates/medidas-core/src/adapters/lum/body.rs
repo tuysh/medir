@@ -5,9 +5,12 @@
 //! hay un único lector que recibe la versión declarada en la cabecera y
 //! rechaza con [`LumError::UnsupportedFeature`] los registros posteriores a
 //! ella (un archivo que se declara v1 y trae una regla de cabezas está mal
-//! formado). Subir de versión por un registro nuevo = constante de tipo +
-//! brazo en [`shape_since`] + lectura y escritura del registro + subir
-//! [`super::FORMAT_VERSION`]. Si algún día una versión cambia la
+//! formado). El escritor declara la menor versión capaz de representar el
+//! documento ([`min_version`]): un documento sin reglas de cabezas sale
+//! como v1 y lo siguen abriendo las versiones anteriores de la app.
+//! Subir de versión por un registro nuevo = constante de tipo + brazo en
+//! [`shape_since`] y [`shape_tag`] + lectura y escritura del registro +
+//! subir [`super::FORMAT_VERSION`]. Si algún día una versión cambia la
 //! disposición (no solo añade registros), esa parte se ramifica por
 //! `version` aquí mismo, o se separa en su propio módulo si la diferencia
 //! es grande.
@@ -83,12 +86,40 @@ const SHAPE_HEAD_RULER: u8 = 6;
 
 /// Primera versión del formato que admite cada tipo de registro de medida;
 /// `None` si esta compilación no lo conoce.
+///
+/// La versión mínima que se escribe es el máximo de estas para las formas
+/// presentes ([`min_version`]). Si una versión futura cambia la disposición
+/// del cuerpo (no solo añade registros), todo archivo escrito desde
+/// entonces necesita esa versión: la mínima pasa a ser esa, como suelo de
+/// [`min_version`], y estas entradas dejan de importar para la escritura.
 const fn shape_since(tag: u8) -> Option<u16> {
     match tag {
         SHAPE_DISTANCE..=SHAPE_RATIO => Some(1),
         SHAPE_HEAD_RULER => Some(2),
         _ => None,
     }
+}
+
+/// Tipo de registro de cada forma.
+const fn shape_tag(shape: &Shape) -> u8 {
+    match shape {
+        Shape::Distance(_) => SHAPE_DISTANCE,
+        Shape::Polyline(_) => SHAPE_POLYLINE,
+        Shape::Angle(_) => SHAPE_ANGLE,
+        Shape::Projected(_) => SHAPE_PROJECTED,
+        Shape::Rectangle(_) => SHAPE_RECTANGLE,
+        Shape::HeadRuler(_) => SHAPE_HEAD_RULER,
+        Shape::Ratio(_) => SHAPE_RATIO,
+    }
+}
+
+/// Menor versión del formato capaz de representar `doc`.
+pub(super) fn min_version(doc: &Document) -> u16 {
+    doc.images()
+        .iter()
+        .flat_map(|img| img.measurements())
+        .map(|m| shape_since(shape_tag(m.shape())).unwrap_or(super::FORMAT_VERSION))
+        .fold(1, u16::max)
 }
 
 // ---------------------------------------------------------------- escritura
@@ -205,16 +236,15 @@ fn write_reference<W: Write>(out: &mut Output<W>, r: &Reference) -> Result<(), L
 fn write_shape<W: Write>(out: &mut Output<W>, shape: &Shape) -> Result<(), LumError> {
     let pts = shape.points();
     let points_len = pts.len() as u64 * POINT;
-    let (tag, len) = match shape {
-        Shape::Distance(_) => (SHAPE_DISTANCE, points_len),
-        Shape::Polyline(_) => (SHAPE_POLYLINE, 4 + points_len),
-        Shape::Angle(_) => (SHAPE_ANGLE, points_len),
-        Shape::Projected(_) => (SHAPE_PROJECTED, 1 + points_len),
-        Shape::Rectangle(_) => (SHAPE_RECTANGLE, points_len),
-        Shape::HeadRuler(_) => (SHAPE_HEAD_RULER, points_len),
-        Shape::Ratio(_) => (SHAPE_RATIO, 16),
+    let len = match shape {
+        Shape::Polyline(_) => 4 + points_len,
+        Shape::Projected(_) => 1 + points_len,
+        Shape::Ratio(_) => 16,
+        Shape::Distance(_) | Shape::Angle(_) | Shape::Rectangle(_) | Shape::HeadRuler(_) => {
+            points_len
+        }
     };
-    out.u8(tag)?;
+    out.u8(shape_tag(shape))?;
     out.u32(payload_len(len)?)?;
     match shape {
         Shape::Polyline(_) => out.count_max(pts.len(), MAX_POINTS)?,

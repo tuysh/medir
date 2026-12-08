@@ -19,7 +19,7 @@ sesiones y para ver de un vistazo qué falta.
 
 | # | Función | Estado | PR |
 |---|---------|--------|----|
-| 1 | Regla de cabezas | En curso | — |
+| 1 | Regla de cabezas | En revisión | #3 |
 | 2 | Ficha guiada del personaje | Pendiente | — |
 | 3 | Altura con y sin extras | Pendiente | — |
 | 4 | Contorno estimado (busto, cintura, cadera) | Pendiente | — |
@@ -48,7 +48,7 @@ estatura y el canon al que más se parece.
 - Resultado: `cabezas ± margen`, estatura y alto de cabeza en la unidad de la
   imagen.
 - Registro `.lum` nuevo ⇒ versión de formato 2; los archivos de la versión 1
-  se siguen abriendo.
+  se siguen abriendo y un documento sin reglas se sigue guardando como v1.
 
 **Núcleo (`medidas-core`)**
 
@@ -65,6 +65,11 @@ estatura y el canon al que más se parece.
       con el registro nuevo se rechaza.
 - [x] Tests: geometría, errores, deshacer/rehacer por `Editor`, ida y vuelta
       `.lum` v2 y lectura de un archivo v1.
+- [x] Al guardar se escribe la versión mínima que el documento necesita: sin
+      reglas sigue saliendo como v1 y lo abre una versión anterior de la app.
+- [x] Archivo v1 real (generado con el código anterior) como fixture de test.
+- [x] `estimate_stature` y `height_in_heads` usan la cabeza de la regla, no
+      su estatura, cuando la regla hace de «cabeza».
 
 **Interfaz (`medidas-gtk`)**
 
@@ -80,9 +85,10 @@ estatura y el canon al que más se parece.
 
 **Cierre**
 
-- [ ] Verificación independiente (verificador).
-- [ ] `CLAUDE.md` al día (herramientas, versión del formato).
-- [ ] Pull request abierto.
+- [x] Verificación independiente (verificador): apta; sus observaciones
+      están aplicadas.
+- [x] `CLAUDE.md` al día (herramientas, versión del formato).
+- [x] Pull request abierto.
 
 ---
 
