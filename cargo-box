@@ -1,7 +1,14 @@
 #!/bin/sh
 # Ejecuta el cargo de rustup del distrobox `rust`, tanto desde el anfitrión
 # como desde dentro del contenedor.
+#
+# Limita los trabajos de compilación en paralelo: la máquina de desarrollo
+# tiene 14 hilos pero solo 7 GB de RAM, y compilar GTK con un rustc por hilo
+# la deja sin memoria. Se puede cambiar con CARGO_BUILD_JOBS.
+: "${CARGO_BUILD_JOBS:=4}"
+export CARGO_BUILD_JOBS
 if [ -e /run/.containerenv ]; then
     exec "$HOME/.cargo/bin/cargo" "$@"
 fi
-exec distrobox enter rust -- "$HOME/.boxes/rust/.cargo/bin/cargo" "$@"
+exec distrobox enter rust -- env CARGO_BUILD_JOBS="$CARGO_BUILD_JOBS" \
+    "$HOME/.boxes/rust/.cargo/bin/cargo" "$@"

@@ -40,6 +40,14 @@ Todo se compila, prueba e instala **dentro del distrobox `rust`** (Ubuntu 24.04)
 
 Usa siempre el script `./cargo-box` (desde la raíz): ejecuta el cargo de rustup del contenedor, y funciona igual lanzado desde el anfitrión que desde dentro del contenedor. `distrobox enter rust -- cargo` a secas no encuentra cargo (el de rustup solo está en el PATH de las shells de inicio de sesión; el cargo 1.75 de apt se desinstaló).
 
+**Máquina con poca RAM (7 GB, 14 hilos): una ejecución local congeló el sistema entero.** Reglas obligatorias:
+
+- Un solo cargo o script de tests a la vez en toda la máquina. Nunca dos subagentes compilando o probando en paralelo; si uno compila, los demás solo leen.
+- `./cargo-box` limita la compilación a 4 trabajos (`CARGO_BUILD_JOBS`); no lo subas.
+- Nada de pruebas «bajo carga», bucles de repetición de tests ni generadores de carga en local. La robustez frente a máquinas lentas se comprueba en GitHub Actions.
+- No dejes procesos huérfanos: antes de terminar, comprueba que no queda ningún `cargo`, test ni `medidas-lun` vivo en el contenedor.
+- Lo pesado (suite de interfaz completa, AppImage, release) va preferentemente a GitHub Actions; en local, solo los tests concretos que hagan falta.
+
 ```bash
 ./cargo-box build
 ./cargo-box run
