@@ -1,0 +1,11 @@
+[package]
+name = "medidas-core"
+description = "Núcleo de la aplicación de medidas: dominio, casos de uso y formato .lum (sin GTK)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+# Sin dependencias a propósito: el núcleo es Rust puro y debe compilar sin
+# librerías de sistema. CRC32, codificación binaria y guardado atómico se
+# implementan con `std`.
+[dependencies]

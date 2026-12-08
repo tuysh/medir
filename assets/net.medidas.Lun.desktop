@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Medidas Lun
+Comment=Toma medidas de personajes y de cualquier cosa
+Exec=medidas-lun %f
+Icon=net.medidas.Lun
+Categories=Graphics;
+MimeType=application/x-medidas-lun;
+Terminal=false
+StartupWMClass=net.medidas.Lun

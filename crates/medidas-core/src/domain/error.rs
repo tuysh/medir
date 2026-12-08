@@ -1,0 +1,135 @@
+use std::fmt;
+
+use super::{ImageId, MeasurementId, ReferenceId, UnitId};
+
+/// Errores del dominio. Ningún dato de entrada provoca un pánico: todo valor
+/// inválido termina en una de estas variantes.
+#[derive(Debug, Clone, PartialEq)]
+pub enum DomainError {
+    /// Coordenada NaN, infinita o fuera de ±[`super::MAX_COORDINATE`].
+    InvalidPoint,
+    /// Segmento o camino cuya longitud es nula (puntos coincidentes).
+    ZeroLength,
+    /// Longitud real ≤ 0, NaN, infinita o desorbitada.
+    InvalidLength,
+    /// Tolerancia negativa, no finita o mayor o igual que el propio valor.
+    InvalidTolerance,
+    /// Error de marcado en píxeles negativo, no finito o desorbitado.
+    InvalidMarkingError,
+    /// Canon de proporciones con un número de cabezas no válido.
+    InvalidCanon,
+    /// Ancho o alto de imagen igual a cero.
+    InvalidImageSize,
+    /// Nombre vacío tras recortar espacios.
+    EmptyName,
+    /// Nombre más largo que el máximo admitido.
+    NameTooLong {
+        max_bytes: usize,
+    },
+    NotEnoughPoints {
+        required: usize,
+        got: usize,
+    },
+    TooManyPoints {
+        max: usize,
+        got: usize,
+    },
+    PointIndexOutOfRange {
+        index: usize,
+        len: usize,
+    },
+    /// La herramienta no se define con puntos (p. ej. proporción).
+    NotPointBased,
+    /// La medida no es una longitud (se esperaba distancia, polilínea o
+    /// altura/anchura).
+    NotALength,
+    /// Ángulo con un lado de longitud nula.
+    DegenerateAngle,
+    /// División por una medida de valor cero.
+    DivisionByZero,
+    /// Proporción entre magnitudes distintas (longitud frente a área...).
+    DimensionMismatch,
+    /// Proporción entre imágenes distintas sin calibrar ambas.
+    IncomparableScales,
+    /// Una proporción no puede referirse a otra proporción.
+    NestedRatio,
+    /// La medida a la que se refiere una proporción ya no existe.
+    MissingReference(MeasurementId),
+    /// Clave de referencia predefinida desconocida.
+    UnknownPreset,
+    /// La referencia predefinida depende de la estatura y no se indicó.
+    StatureRequired,
+    UnknownImage(ImageId),
+    UnknownMeasurement(MeasurementId),
+    UnknownUnit(UnitId),
+    UnknownReference(ReferenceId),
+    /// Identificador repetido al reconstruir un documento.
+    DuplicateId(u64),
+    /// Contador de identificadores incoherente al reconstruir un documento.
+    InvalidIdCounter,
+    /// La operación necesita una imagen calibrada.
+    NotCalibrated,
+    /// Se agotaron los ids que el formato admite (documento con un contador
+    /// de ids en su máximo).
+    IdSpaceExhausted,
+    /// La operación necesita dos imágenes distintas (p. ej. transferir
+    /// escala de una imagen a sí misma).
+    SameImage,
+    /// Deshacer o rehacer mientras se ejecuta una operación agrupada
+    /// ([`crate::Editor::group`]): el historial no admite saltos a medias.
+    GroupInProgress,
+}
+
+impl fmt::Display for DomainError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        use DomainError::*;
+        match self {
+            InvalidPoint => f.write_str("punto con coordenadas no válidas"),
+            ZeroLength => f.write_str("los puntos coinciden: la longitud es cero"),
+            InvalidLength => f.write_str("la longitud real debe ser un número positivo"),
+            InvalidTolerance => f.write_str("la tolerancia debe ser positiva y menor que el valor"),
+            InvalidMarkingError => f.write_str("el error de marcado no es válido"),
+            InvalidCanon => f.write_str("el número de cabezas del canon no es válido"),
+            InvalidImageSize => f.write_str("la imagen no puede tener tamaño cero"),
+            EmptyName => f.write_str("el nombre no puede estar vacío"),
+            NameTooLong { max_bytes } => {
+                write!(f, "el nombre es demasiado largo (máximo {max_bytes} bytes)")
+            }
+            NotEnoughPoints { required, got } => {
+                write!(f, "faltan puntos: se necesitan {required} y hay {got}")
+            }
+            TooManyPoints { max, got } => {
+                write!(f, "sobran puntos: como máximo {max} y hay {got}")
+            }
+            PointIndexOutOfRange { index, len } => {
+                write!(f, "el punto {index} no existe (hay {len})")
+            }
+            NotPointBased => f.write_str("esta herramienta no se define con puntos"),
+            NotALength => f.write_str("la medida no es una longitud"),
+            DegenerateAngle => f.write_str("el ángulo tiene un lado de longitud cero"),
+            DivisionByZero => f.write_str("la medida del denominador vale cero"),
+            DimensionMismatch => f.write_str("no se pueden comparar magnitudes distintas"),
+            IncomparableScales => {
+                f.write_str("para comparar medidas de imágenes distintas hay que calibrar ambas")
+            }
+            NestedRatio => f.write_str("una proporción no puede usar otra proporción"),
+            MissingReference(id) => write!(f, "la medida {} ya no existe", id.raw()),
+            UnknownPreset => f.write_str("referencia predefinida desconocida"),
+            StatureRequired => f.write_str("esta referencia necesita conocer la estatura"),
+            UnknownImage(id) => write!(f, "la imagen {} no existe", id.raw()),
+            UnknownMeasurement(id) => write!(f, "la medida {} no existe", id.raw()),
+            UnknownUnit(id) => write!(f, "la unidad {} no existe", id.raw()),
+            UnknownReference(id) => write!(f, "la referencia {} no existe", id.raw()),
+            DuplicateId(id) => write!(f, "identificador repetido: {id}"),
+            InvalidIdCounter => f.write_str("contador de identificadores incoherente"),
+            NotCalibrated => f.write_str("la imagen no está calibrada"),
+            IdSpaceExhausted => f.write_str("el documento no admite más elementos"),
+            SameImage => f.write_str("la imagen de origen y la de destino son la misma"),
+            GroupInProgress => {
+                f.write_str("no se puede deshacer ni rehacer en mitad de una operación")
+            }
+        }
+    }
+}
+
+impl std::error::Error for DomainError {}

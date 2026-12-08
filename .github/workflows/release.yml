@@ -1,0 +1,180 @@
+name: Release
+
+# A mano (Actions > Release > Run workflow): genera los paquetes como
+# artefactos del workflow. Con una etiqueta vX.Y.Z además los publica en un
+# GitHub Release; la etiqueta debe coincidir con la versión de Cargo.toml.
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_TOOLCHAIN: "1.100.1"
+
+jobs:
+  version:
+    name: Versión
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+
+      # Una sola fuente: [workspace.package] version. Con etiqueta, deben coincidir.
+      - name: Leer y comprobar la versión
+        id: version
+        run: |
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            scripts/version.sh --check "$GITHUB_REF_NAME"
+          fi
+          echo "version=$(scripts/version.sh)" >> "$GITHUB_OUTPUT"
+
+  appimage:
+    name: Linux (AppImage)
+    needs: version
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Dependencias de sistema
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libgtk-4-dev libgdk-pixbuf2.0-bin librsvg2-bin \
+            dconf-gsettings-backend webp-pixbuf-loader curl xvfb xauth
+
+      - name: Rust
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+          rustup default "$RUST_TOOLCHAIN"
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Generar AppImage
+        run: scripts/build-appimage.sh
+
+      # Arranca la app unos segundos sobre Xvfb: debe seguir viva (timeout
+      # devuelve 124) y no escribir avisos críticos.
+      - name: Prueba de humo
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set +e
+          xvfb-run -a timeout 10 "dist/Medidas_Lun-$VERSION-x86_64.AppImage" 2> smoke.log
+          status=$?
+          set -e
+          cat smoke.log
+          if [ "$status" -ne 124 ]; then
+            echo "::error::La app terminó antes de tiempo (código $status)"
+            exit 1
+          fi
+          if grep -qE 'CRITICAL|ERROR' smoke.log; then
+            echo "::error::La app escribió avisos críticos"
+            exit 1
+          fi
+
+      - uses: actions/upload-artifact@v7
+        with:
+          path: dist/Medidas_Lun-${{ needs.version.outputs.version }}-x86_64.AppImage
+          archive: false
+          if-no-files-found: error
+
+  windows:
+    name: Windows (zip)
+    needs: version
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v7
+
+      # Rust de MSYS2 (no rustup): mismo CRT (UCRT) y mismo gcc que GTK.
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gtk4
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-rust
+            mingw-w64-ucrt-x86_64-ntldd
+            mingw-w64-ucrt-x86_64-webp-pixbuf-loader
+            zip
+
+      # Compila, reúne DLL y datos, comprueba con ntldd y un PATH limpio que
+      # no falta ninguna DLL, y genera el zip.
+      - name: Generar paquete
+        run: scripts/build-windows.sh
+
+      # Arranca el .exe desde la carpeta final, sin MSYS2 en el PATH, y
+      # comprueba que sigue vivo tras unos segundos.
+      - name: Prueba de humo
+        shell: pwsh
+        run: |
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          $exe = Join-Path (Resolve-Path "dist/medidas-lun-windows") "medidas-lun.exe"
+          $err = Join-Path $env:RUNNER_TEMP "smoke-err.txt"
+          $out = Join-Path $env:RUNNER_TEMP "smoke-out.txt"
+          $p = Start-Process -FilePath $exe -WorkingDirectory $env:RUNNER_TEMP -PassThru `
+            -RedirectStandardError $err -RedirectStandardOutput $out
+          Start-Sleep -Seconds 10
+          $p.Refresh()
+          $alive = -not $p.HasExited
+          $window = $alive -and ($p.MainWindowHandle -ne [IntPtr]::Zero)
+          if ($alive) { Stop-Process -Id $p.Id -Force }
+          Get-Content $err -ErrorAction SilentlyContinue
+          if (-not $alive) {
+            Write-Output "::error::medidas-lun.exe terminó antes de tiempo (código $($p.ExitCode))"
+            exit 1
+          }
+          if (-not $window) {
+            Write-Output "::warning::El proceso sigue vivo, pero no se detectó su ventana"
+          }
+
+      - uses: actions/upload-artifact@v7
+        with:
+          path: dist/medidas-lun-${{ needs.version.outputs.version }}-windows-x86_64.zip
+          archive: false
+          if-no-files-found: error
+
+  release:
+    name: Publicar release
+    if: github.ref_type == 'tag'
+    needs: [appimage, windows]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Crear o actualizar el release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -la dist
+          shopt -s nullglob
+          files=(dist/*.AppImage dist/*.zip)
+          if [ "${#files[@]}" -ne 2 ]; then
+            echo "::error::Se esperaban el AppImage y el zip en dist/"
+            exit 1
+          fi
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "${files[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" "${files[@]}" --repo "$GITHUB_REPOSITORY" \
+              --title "Medidas Lun $GITHUB_REF_NAME" --generate-notes --verify-tag
+          fi

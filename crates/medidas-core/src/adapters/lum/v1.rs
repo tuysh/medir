@@ -1,0 +1,390 @@
+//! Cuerpo del formato `.lum` versión 1.
+//!
+//! Todos los enteros y `f64` en little-endian. Textos: `u32` longitud +
+//! UTF-8. Las referencias y las medidas van como registros
+//! `tipo u8 + longitud u32 + carga`, de modo que una versión futura pueda
+//! añadir tipos nuevos (calibración por perspectiva, puntos de fuga, datos
+//! de cámara, herramientas nuevas…) con una disposición clara; este lector
+//! rechaza los tipos que no conoce con [`LumError::UnsupportedFeature`] en
+//! vez de interpretarlos mal.
+//!
+//! ```text
+//! next_id u64 · error_marcado f64 · nº imágenes u32 · imagen*
+//! imagen:     id u64 · nombre · ancho u32 · alto u32 · unidad
+//!             · nº refs u32 · referencia* · nº unidades u32 · unidad_pers*
+//!             · nº medidas u32 · medida* · nº bytes u64 · bytes
+//! unidad:     0 = px | 1 + unidad_long u8 | 2 + id u64
+//! referencia: id u64 · origen · tipo u8 · long u32 · carga
+//!   origen:   0 estatura | 1 objeto + nombre | 2 preset + clave + nombre
+//!             | 3 transferida + imagen u64 + medida u64
+//!   tipo 0:   longitud: nº puntos u32 · puntos · valor f64 · tolerancia f64
+//!             · unidad_long u8
+//! unidad_pers: id u64 · nombre · punto · punto
+//! medida:     id u64 · nombre · tipo u8 · long u32 · carga
+//!   0 distancia (2 puntos) · 1 polilínea (nº u32 + puntos) · 2 ángulo
+//!   (3 puntos) · 3 proyección (eje u8 + 2 puntos) · 4 rectángulo
+//!   (2 puntos) · 5 proporción (id u64 + id u64)
+//! punto:      x f64 · y f64
+//! unidad_long: 0 mm · 1 cm · 2 m · 3 in · 4 ft
+//! ```
+
+use std::io::{Read, Write};
+
+use super::codec::{Input, Output};
+use super::LumError;
+use crate::domain::{
+    Angle, Axis, CustomUnit, Distance, Document, ImageBytes, ImageId, ImageParts, LengthUnit,
+    Measurement, MeasurementId, Point, Polyline, Projected, Ratio, RealLength, Rectangle,
+    Reference, ReferenceId, ReferenceImage, ReferenceKind, ReferenceSource, Shape, Unit, UnitId,
+    MAX_NAME_BYTES, MAX_PATH_POINTS,
+};
+
+// Topes de recuento: los aplican tanto el escritor como el lector, de modo
+// que todo lo que se guarda sin error se puede volver a abrir.
+const MAX_IMAGES: u32 = 10_000;
+const MAX_REFERENCES: u32 = 10_000;
+const MAX_UNITS: u32 = 10_000;
+const MAX_MEASUREMENTS: u32 = 1_000_000;
+const MAX_POINTS: u32 = MAX_PATH_POINTS as u32;
+
+// Tamaños mínimos en bytes de cada elemento (para acotar recuentos).
+const MIN_IMAGE: u64 = 8 + 4 + 8 + 1 + 4 + 4 + 4 + 8;
+const MIN_RECORD: u64 = 8 + 4 + 1 + 4;
+const MIN_UNIT: u64 = 8 + 4 + 32;
+const POINT: u64 = 16;
+
+const REF_LENGTH: u8 = 0;
+
+const SHAPE_DISTANCE: u8 = 0;
+const SHAPE_POLYLINE: u8 = 1;
+const SHAPE_ANGLE: u8 = 2;
+const SHAPE_PROJECTED: u8 = 3;
+const SHAPE_RECTANGLE: u8 = 4;
+const SHAPE_RATIO: u8 = 5;
+
+// ---------------------------------------------------------------- escritura
+
+pub(super) fn write_body<W: Write>(out: &mut Output<W>, doc: &Document) -> Result<(), LumError> {
+    out.u64(doc.next_id())?;
+    out.f64(doc.marking_error_px())?;
+    out.count_max(doc.images().len(), MAX_IMAGES)?;
+    for img in doc.images() {
+        out.u64(img.id().raw())?;
+        out.string(img.name())?;
+        out.u32(img.width())?;
+        out.u32(img.height())?;
+        write_unit(out, img.display_unit())?;
+
+        out.count_max(img.references().len(), MAX_REFERENCES)?;
+        for r in img.references() {
+            write_reference(out, r)?;
+        }
+
+        out.count_max(img.custom_units().len(), MAX_UNITS)?;
+        for u in img.custom_units() {
+            out.u64(u.id().raw())?;
+            out.string(u.name())?;
+            let [a, b] = u.points();
+            write_point(out, a)?;
+            write_point(out, b)?;
+        }
+
+        out.count_max(img.measurements().len(), MAX_MEASUREMENTS)?;
+        for m in img.measurements() {
+            out.u64(m.id().raw())?;
+            out.string(m.name())?;
+            write_shape(out, m.shape())?;
+        }
+
+        let bytes = img.bytes().as_slice();
+        out.u64(bytes.len() as u64)?;
+        out.put(bytes)?;
+    }
+    Ok(())
+}
+
+fn write_point<W: Write>(out: &mut Output<W>, p: Point) -> Result<(), LumError> {
+    out.f64(p.x)?;
+    out.f64(p.y)
+}
+
+fn write_points<W: Write>(out: &mut Output<W>, pts: &[Point]) -> Result<(), LumError> {
+    pts.iter().try_for_each(|&p| write_point(out, p))
+}
+
+fn length_unit_code(u: LengthUnit) -> u8 {
+    match u {
+        LengthUnit::Millimeter => 0,
+        LengthUnit::Centimeter => 1,
+        LengthUnit::Meter => 2,
+        LengthUnit::Inch => 3,
+        LengthUnit::Foot => 4,
+    }
+}
+
+fn write_unit<W: Write>(out: &mut Output<W>, unit: Unit) -> Result<(), LumError> {
+    match unit {
+        Unit::Pixel => out.u8(0),
+        Unit::Length(u) => {
+            out.u8(1)?;
+            out.u8(length_unit_code(u))
+        }
+        Unit::Custom(id) => {
+            out.u8(2)?;
+            out.u64(id.raw())
+        }
+    }
+}
+
+/// Longitud de la carga de un registro, comprobando que cabe en `u32`.
+fn payload_len(n: u64) -> Result<u32, LumError> {
+    u32::try_from(n).map_err(|_| LumError::TooLarge)
+}
+
+fn write_reference<W: Write>(out: &mut Output<W>, r: &Reference) -> Result<(), LumError> {
+    out.u64(r.id().raw())?;
+    match r.source() {
+        ReferenceSource::CharacterHeight => out.u8(0)?,
+        ReferenceSource::Object { name } => {
+            out.u8(1)?;
+            out.string(name)?;
+        }
+        ReferenceSource::Preset { key, name } => {
+            out.u8(2)?;
+            out.string(key)?;
+            out.string(name)?;
+        }
+        ReferenceSource::Transferred { image, measurement } => {
+            out.u8(3)?;
+            out.u64(image.raw())?;
+            out.u64(measurement.raw())?;
+        }
+    }
+    match r.kind() {
+        ReferenceKind::Length { path, length } => {
+            out.u8(REF_LENGTH)?;
+            out.u32(payload_len(4 + path.len() as u64 * POINT + 8 + 8 + 1)?)?;
+            out.count_max(path.len(), MAX_POINTS)?;
+            write_points(out, path)?;
+            out.f64(length.value())?;
+            out.f64(length.tolerance())?;
+            out.u8(length_unit_code(length.unit()))
+        }
+    }
+}
+
+fn write_shape<W: Write>(out: &mut Output<W>, shape: &Shape) -> Result<(), LumError> {
+    let pts = shape.points();
+    let points_len = pts.len() as u64 * POINT;
+    let (tag, len) = match shape {
+        Shape::Distance(_) => (SHAPE_DISTANCE, points_len),
+        Shape::Polyline(_) => (SHAPE_POLYLINE, 4 + points_len),
+        Shape::Angle(_) => (SHAPE_ANGLE, points_len),
+        Shape::Projected(_) => (SHAPE_PROJECTED, 1 + points_len),
+        Shape::Rectangle(_) => (SHAPE_RECTANGLE, points_len),
+        Shape::Ratio(_) => (SHAPE_RATIO, 16),
+    };
+    out.u8(tag)?;
+    out.u32(payload_len(len)?)?;
+    match shape {
+        Shape::Polyline(_) => out.count_max(pts.len(), MAX_POINTS)?,
+        Shape::Projected(p) => out.u8(match p.axis() {
+            Axis::Vertical => 0,
+            Axis::Horizontal => 1,
+        })?,
+        Shape::Ratio(r) => {
+            out.u64(r.numerator().raw())?;
+            out.u64(r.denominator().raw())?;
+        }
+        _ => {}
+    }
+    write_points(out, pts)
+}
+
+// ---------------------------------------------------------------- lectura
+
+pub(super) fn read_body<R: Read>(input: &mut Input<R>) -> Result<Document, LumError> {
+    let next_id = input.u64()?;
+    let marking_error = input.f64()?;
+    let n_images = input.count(MAX_IMAGES, MIN_IMAGE)?;
+    let mut images = Vec::with_capacity(n_images.min(64));
+    for _ in 0..n_images {
+        images.push(read_image(input)?);
+    }
+    Ok(Document::restore(next_id, marking_error, images)?)
+}
+
+fn read_image<R: Read>(input: &mut Input<R>) -> Result<ReferenceImage, LumError> {
+    let id = ImageId::from_raw(input.u64()?);
+    let name = input.string(MAX_NAME_BYTES)?;
+    let width = input.u32()?;
+    let height = input.u32()?;
+    let display_unit = read_unit(input)?;
+
+    let n = input.count(MAX_REFERENCES, MIN_RECORD)?;
+    let mut references = Vec::with_capacity(n.min(64));
+    for _ in 0..n {
+        references.push(read_reference(input)?);
+    }
+
+    let n = input.count(MAX_UNITS, MIN_UNIT)?;
+    let mut custom_units = Vec::with_capacity(n.min(64));
+    for _ in 0..n {
+        let id = UnitId::from_raw(input.u64()?);
+        let name = input.string(MAX_NAME_BYTES)?;
+        let a = read_point(input)?;
+        let b = read_point(input)?;
+        custom_units.push(CustomUnit::new(id, name, a, b)?);
+    }
+
+    let n = input.count(MAX_MEASUREMENTS, MIN_RECORD)?;
+    let mut measurements = Vec::with_capacity(n.min(1024));
+    for _ in 0..n {
+        let id = MeasurementId::from_raw(input.u64()?);
+        let name = input.string(MAX_NAME_BYTES)?;
+        let shape = record(input, read_shape)?;
+        measurements.push(Measurement::new(id, name, shape)?);
+    }
+
+    let len = input.u64()?;
+    if len > input.remaining() {
+        return Err(LumError::Truncated);
+    }
+    let bytes = ImageBytes::new(input.bytes(len)?);
+    Ok(ReferenceImage::restore(ImageParts {
+        id,
+        name,
+        bytes,
+        width,
+        height,
+        display_unit,
+        references,
+        custom_units,
+        measurements,
+    })?)
+}
+
+fn read_point<R: Read>(input: &mut Input<R>) -> Result<Point, LumError> {
+    Ok(Point::new(input.f64()?, input.f64()?))
+}
+
+fn read_points<R: Read>(input: &mut Input<R>, n: usize) -> Result<Vec<Point>, LumError> {
+    let mut pts = Vec::with_capacity(n);
+    for _ in 0..n {
+        pts.push(read_point(input)?);
+    }
+    Ok(pts)
+}
+
+fn read_fixed<R: Read, const N: usize>(input: &mut Input<R>) -> Result<[Point; N], LumError> {
+    let mut pts = [Point::default(); N];
+    for p in &mut pts {
+        *p = read_point(input)?;
+    }
+    Ok(pts)
+}
+
+fn read_length_unit<R: Read>(input: &mut Input<R>) -> Result<LengthUnit, LumError> {
+    Ok(match input.u8()? {
+        0 => LengthUnit::Millimeter,
+        1 => LengthUnit::Centimeter,
+        2 => LengthUnit::Meter,
+        3 => LengthUnit::Inch,
+        4 => LengthUnit::Foot,
+        _ => return Err(LumError::Corrupt("unidad desconocida")),
+    })
+}
+
+fn read_unit<R: Read>(input: &mut Input<R>) -> Result<Unit, LumError> {
+    Ok(match input.u8()? {
+        0 => Unit::Pixel,
+        1 => Unit::Length(read_length_unit(input)?),
+        2 => Unit::Custom(UnitId::from_raw(input.u64()?)),
+        _ => return Err(LumError::Corrupt("unidad desconocida")),
+    })
+}
+
+/// Lee un registro `tipo u8 + longitud u32 + carga` y comprueba que el
+/// lector de la carga consume exactamente la longitud declarada.
+fn record<R: Read, T>(
+    input: &mut Input<R>,
+    read: impl FnOnce(&mut Input<R>, u8) -> Result<T, LumError>,
+) -> Result<T, LumError> {
+    let tag = input.u8()?;
+    let len = u64::from(input.u32()?);
+    if len > input.remaining() {
+        return Err(LumError::Truncated);
+    }
+    let end = input.remaining() - len;
+    let value = read(input, tag)?;
+    if input.remaining() != end {
+        return Err(LumError::Corrupt("longitud de registro incoherente"));
+    }
+    Ok(value)
+}
+
+fn read_reference<R: Read>(input: &mut Input<R>) -> Result<Reference, LumError> {
+    let id = ReferenceId::from_raw(input.u64()?);
+    let source = match input.u8()? {
+        0 => ReferenceSource::CharacterHeight,
+        1 => ReferenceSource::Object {
+            name: input.string(MAX_NAME_BYTES)?,
+        },
+        2 => ReferenceSource::Preset {
+            key: input.string(MAX_NAME_BYTES)?,
+            name: input.string(MAX_NAME_BYTES)?,
+        },
+        3 => ReferenceSource::Transferred {
+            image: ImageId::from_raw(input.u64()?),
+            measurement: MeasurementId::from_raw(input.u64()?),
+        },
+        _ => return Err(LumError::Corrupt("origen de referencia desconocido")),
+    };
+    record(input, |input, tag| match tag {
+        REF_LENGTH => {
+            let n = input.count(MAX_POINTS, POINT)?;
+            let path = read_points(input, n)?;
+            let value = input.f64()?;
+            let tolerance = input.f64()?;
+            let unit = read_length_unit(input)?;
+            let length = RealLength::with_tolerance(value, tolerance, unit)?;
+            Ok(Reference::length(id, source, path, length)?)
+        }
+        _ => Err(LumError::UnsupportedFeature("tipo de calibración")),
+    })
+}
+
+fn read_shape<R: Read>(input: &mut Input<R>, tag: u8) -> Result<Shape, LumError> {
+    Ok(match tag {
+        SHAPE_DISTANCE => {
+            let [a, b] = read_fixed(input)?;
+            Shape::Distance(Distance::new(a, b)?)
+        }
+        SHAPE_POLYLINE => {
+            let n = input.count(MAX_POINTS, POINT)?;
+            Shape::Polyline(Polyline::new(read_points(input, n)?)?)
+        }
+        SHAPE_ANGLE => {
+            let [a, v, b] = read_fixed(input)?;
+            Shape::Angle(Angle::new(a, v, b)?)
+        }
+        SHAPE_PROJECTED => {
+            let axis = match input.u8()? {
+                0 => Axis::Vertical,
+                1 => Axis::Horizontal,
+                _ => return Err(LumError::Corrupt("eje desconocido")),
+            };
+            let [a, b] = read_fixed(input)?;
+            Shape::Projected(Projected::new(axis, a, b)?)
+        }
+        SHAPE_RECTANGLE => {
+            let [a, b] = read_fixed(input)?;
+            Shape::Rectangle(Rectangle::new(a, b)?)
+        }
+        SHAPE_RATIO => Shape::Ratio(Ratio::new(
+            MeasurementId::from_raw(input.u64()?),
+            MeasurementId::from_raw(input.u64()?),
+        )),
+        _ => return Err(LumError::UnsupportedFeature("herramienta de medición")),
+    })
+}

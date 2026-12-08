@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Tipo MIME de los documentos .lum (shared-mime-info). La firma es la de
+     `medidas_core::adapters::lum::MAGIC`: 0x89 'L' 'U' 'M' \r \n 0x1A \n. -->
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-medidas-lun">
+    <comment>Documento de Medidas Lun</comment>
+    <icon name="net.medidas.Lun"/>
+    <magic priority="80">
+      <match type="string" offset="0" value="\x89LUM\r\n\x1a\n"/>
+    </magic>
+    <glob pattern="*.lum"/>
+  </mime-type>
+</mime-info>

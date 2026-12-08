@@ -1,0 +1,343 @@
+//! Herramientas de medición.
+//!
+//! Modelo: cada herramienta es un tipo propio en su módulo (`distance.rs`,
+//! `angle.rs`…) con su geometría, validación y cálculo; [`Shape`] es un enum
+//! cerrado que las agrupa. Añadir una herramienta = un módulo nuevo + una
+//! variante en [`Shape`] y [`ToolKind`] + un brazo en cada `match` (el
+//! compilador señala todos los sitios, también el del formato `.lum`). El
+//! código de las herramientas existentes no se toca.
+//!
+//! Se prefiere el enum a `Box<dyn Tool>` porque: no hay una asignación ni
+//! una vtable por medida; serializar un conjunto cerrado y versionado es
+//! trivial (un trait abierto exigiría un registro de constructores para
+//! leer archivos); y comparar/clonar medidas para deshacer sale gratis.
+
+mod angle;
+mod distance;
+mod polyline;
+mod projected;
+mod ratio;
+mod rectangle;
+
+pub use angle::Angle;
+pub use distance::Distance;
+pub use polyline::Polyline;
+pub use projected::{Axis, Projected};
+pub use ratio::Ratio;
+pub use rectangle::Rectangle;
+
+use super::calibration::MAX_PATH_POINTS;
+use super::{Document, DomainError, Estimate, MeasurementId, Point};
+
+/// Tipo de herramienta, sin datos: para la barra de herramientas y para
+/// saber qué entrada pedir al usuario.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ToolKind {
+    Distance,
+    Polyline,
+    Angle,
+    Height,
+    Width,
+    Rectangle,
+    Ratio,
+}
+
+/// Qué tiene que aportar el usuario para crear una medida.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolInput {
+    /// Entre `min` y `max` clics sobre la imagen.
+    Points { min: usize, max: usize },
+    /// Elegir dos medidas existentes (numerador y denominador).
+    TwoMeasurements,
+}
+
+impl ToolKind {
+    pub const ALL: [ToolKind; 7] = [
+        ToolKind::Distance,
+        ToolKind::Polyline,
+        ToolKind::Angle,
+        ToolKind::Height,
+        ToolKind::Width,
+        ToolKind::Rectangle,
+        ToolKind::Ratio,
+    ];
+
+    /// Nombre para mostrar; también base del nombre por defecto de la medida.
+    pub const fn name(self) -> &'static str {
+        match self {
+            ToolKind::Distance => "Distancia",
+            ToolKind::Polyline => "Polilínea",
+            ToolKind::Angle => "Ángulo",
+            ToolKind::Height => "Altura",
+            ToolKind::Width => "Anchura",
+            ToolKind::Rectangle => "Rectángulo",
+            ToolKind::Ratio => "Proporción",
+        }
+    }
+
+    pub const fn input(self) -> ToolInput {
+        match self {
+            ToolKind::Distance | ToolKind::Height | ToolKind::Width | ToolKind::Rectangle => {
+                ToolInput::Points { min: 2, max: 2 }
+            }
+            ToolKind::Angle => ToolInput::Points { min: 3, max: 3 },
+            ToolKind::Polyline => ToolInput::Points {
+                min: 2,
+                max: MAX_PATH_POINTS,
+            },
+            ToolKind::Ratio => ToolInput::TwoMeasurements,
+        }
+    }
+}
+
+/// Geometría de una medida.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Shape {
+    Distance(Distance),
+    Polyline(Polyline),
+    Angle(Angle),
+    Projected(Projected),
+    Rectangle(Rectangle),
+    Ratio(Ratio),
+}
+
+/// Resultado en píxeles, antes de convertir a la unidad de visualización.
+/// Los `sigma` son la desviación estimada (px) por el error de marcado.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum RawReading {
+    Length { px: f64, sigma: f64 },
+    Angle(Estimate),
+    Rectangle { width: f64, height: f64, sigma: f64 },
+    Ratio(Estimate),
+}
+
+impl Shape {
+    /// Construye la forma de una herramienta a partir de los clics del
+    /// usuario, en orden. Para [`ToolKind::Ratio`] usa [`Shape::ratio`].
+    pub fn from_points(kind: ToolKind, points: Vec<Point>) -> Result<Shape, DomainError> {
+        Ok(match kind {
+            ToolKind::Distance => {
+                let [a, b] = exactly(&points)?;
+                Shape::Distance(Distance::new(a, b)?)
+            }
+            ToolKind::Polyline => Shape::Polyline(Polyline::new(points)?),
+            ToolKind::Angle => {
+                let [a, vertex, b] = exactly(&points)?;
+                Shape::Angle(Angle::new(a, vertex, b)?)
+            }
+            ToolKind::Height | ToolKind::Width => {
+                let [a, b] = exactly(&points)?;
+                let axis = if kind == ToolKind::Height {
+                    Axis::Vertical
+                } else {
+                    Axis::Horizontal
+                };
+                Shape::Projected(Projected::new(axis, a, b)?)
+            }
+            ToolKind::Rectangle => {
+                let [a, b] = exactly(&points)?;
+                Shape::Rectangle(Rectangle::new(a, b)?)
+            }
+            ToolKind::Ratio => return Err(DomainError::NotPointBased),
+        })
+    }
+
+    /// Proporción `numerator / denominator` entre dos medidas existentes.
+    pub fn ratio(numerator: MeasurementId, denominator: MeasurementId) -> Shape {
+        Shape::Ratio(Ratio::new(numerator, denominator))
+    }
+
+    pub fn kind(&self) -> ToolKind {
+        match self {
+            Shape::Distance(_) => ToolKind::Distance,
+            Shape::Polyline(_) => ToolKind::Polyline,
+            Shape::Angle(_) => ToolKind::Angle,
+            Shape::Projected(p) => match p.axis() {
+                Axis::Vertical => ToolKind::Height,
+                Axis::Horizontal => ToolKind::Width,
+            },
+            Shape::Rectangle(_) => ToolKind::Rectangle,
+            Shape::Ratio(_) => ToolKind::Ratio,
+        }
+    }
+
+    /// Puntos editables (tiradores). Vacío para la proporción.
+    pub fn points(&self) -> &[Point] {
+        match self {
+            Shape::Distance(t) => t.points(),
+            Shape::Polyline(t) => t.points(),
+            Shape::Angle(t) => t.points(),
+            Shape::Projected(t) => t.points(),
+            Shape::Rectangle(t) => t.points(),
+            Shape::Ratio(_) => &[],
+        }
+    }
+
+    /// Mueve el punto `index`. Si falla, la forma no cambia.
+    pub fn set_point(&mut self, index: usize, p: Point) -> Result<(), DomainError> {
+        match self {
+            Shape::Distance(t) => t.set_point(index, p),
+            Shape::Polyline(t) => t.set_point(index, p),
+            Shape::Angle(t) => t.set_point(index, p),
+            Shape::Projected(t) => t.set_point(index, p),
+            Shape::Rectangle(t) => t.set_point(index, p),
+            Shape::Ratio(_) => Err(DomainError::PointIndexOutOfRange { index, len: 0 }),
+        }
+    }
+
+    /// Longitud en píxeles y su desviación, si la forma es una longitud.
+    pub(crate) fn length_px(&self, marking_error_px: f64) -> Option<(f64, f64)> {
+        match self.raw_geometry(marking_error_px) {
+            Some(Ok(RawReading::Length { px, sigma })) => Some((px, sigma)),
+            _ => None,
+        }
+    }
+
+    /// Resultado de las herramientas puramente geométricas; `None` para las
+    /// que dependen del documento (proporción).
+    fn raw_geometry(&self, marking_error_px: f64) -> Option<Result<RawReading, DomainError>> {
+        let e = marking_error_px;
+        Some(match self {
+            Shape::Distance(t) => Ok(t.raw(e)),
+            Shape::Polyline(t) => Ok(t.raw(e)),
+            Shape::Angle(t) => t.raw(e),
+            Shape::Projected(t) => Ok(t.raw(e)),
+            Shape::Rectangle(t) => Ok(t.raw(e)),
+            Shape::Ratio(_) => return None,
+        })
+    }
+
+    pub(crate) fn raw(&self, doc: &Document) -> Result<RawReading, DomainError> {
+        match self {
+            Shape::Ratio(r) => r.evaluate(doc).map(RawReading::Ratio),
+            other => other
+                .raw_geometry(doc.marking_error_px())
+                .unwrap_or(Err(DomainError::NotPointBased)),
+        }
+    }
+}
+
+/// Exige exactamente `N` puntos.
+fn exactly<const N: usize>(points: &[Point]) -> Result<[Point; N], DomainError> {
+    super::geometry::check_count(points.len(), N, N)?;
+    let mut out = [Point::default(); N];
+    out.copy_from_slice(points);
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn p(x: f64, y: f64) -> Point {
+        Point::new(x, y)
+    }
+
+    #[test]
+    fn from_points_checks_counts() {
+        assert_eq!(
+            Shape::from_points(ToolKind::Distance, vec![p(0.0, 0.0)]),
+            Err(DomainError::NotEnoughPoints {
+                required: 2,
+                got: 1
+            })
+        );
+        assert_eq!(
+            Shape::from_points(ToolKind::Angle, vec![p(0.0, 0.0); 4]),
+            Err(DomainError::TooManyPoints { max: 3, got: 4 })
+        );
+        assert_eq!(
+            Shape::from_points(ToolKind::Ratio, vec![]),
+            Err(DomainError::NotPointBased)
+        );
+        assert_eq!(
+            Shape::from_points(ToolKind::Distance, vec![p(f64::NAN, 0.0), p(0.0, 0.0)]),
+            Err(DomainError::InvalidPoint)
+        );
+    }
+
+    #[test]
+    fn every_point_tool_round_trips_its_kind() {
+        for kind in ToolKind::ALL {
+            let ToolInput::Points { min, .. } = kind.input() else {
+                continue;
+            };
+            let pts: Vec<Point> = (0..min)
+                .map(|i| p(i as f64 * 10.0, i as f64 * 7.0))
+                .collect();
+            let shape = Shape::from_points(kind, pts.clone()).unwrap();
+            assert_eq!(shape.kind(), kind);
+            assert_eq!(shape.points(), &pts[..]);
+        }
+    }
+
+    #[test]
+    fn geometric_readings() {
+        let e = 0.0;
+        let d = Shape::from_points(ToolKind::Distance, vec![p(0.0, 0.0), p(3.0, 4.0)]).unwrap();
+        assert_eq!(d.length_px(e), Some((5.0, 0.0)));
+
+        let poly = Shape::from_points(
+            ToolKind::Polyline,
+            vec![p(0.0, 0.0), p(3.0, 4.0), p(3.0, 14.0)],
+        )
+        .unwrap();
+        assert_eq!(poly.length_px(e), Some((15.0, 0.0)));
+
+        let h = Shape::from_points(ToolKind::Height, vec![p(10.0, 50.0), p(40.0, 10.0)]).unwrap();
+        assert_eq!(h.length_px(e), Some((40.0, 0.0)));
+        let w = Shape::from_points(ToolKind::Width, vec![p(10.0, 50.0), p(40.0, 10.0)]).unwrap();
+        assert_eq!(w.length_px(e), Some((30.0, 0.0)));
+
+        let r =
+            Shape::from_points(ToolKind::Rectangle, vec![p(10.0, 50.0), p(40.0, 10.0)]).unwrap();
+        assert_eq!(
+            r.raw_geometry(e),
+            Some(Ok(RawReading::Rectangle {
+                width: 30.0,
+                height: 40.0,
+                sigma: 0.0
+            }))
+        );
+        assert_eq!(r.length_px(e), None);
+    }
+
+    #[test]
+    fn coincident_points_are_valid_zero_length() {
+        let d = Shape::from_points(ToolKind::Distance, vec![p(1.0, 1.0), p(1.0, 1.0)]).unwrap();
+        assert_eq!(d.length_px(0.0), Some((0.0, 0.0)));
+        let a = Shape::from_points(ToolKind::Angle, vec![p(1.0, 1.0); 3]).unwrap();
+        assert_eq!(a.raw_geometry(0.0), Some(Err(DomainError::DegenerateAngle)));
+    }
+
+    #[test]
+    fn marking_error_propagates() {
+        let d = Shape::from_points(ToolKind::Distance, vec![p(0.0, 0.0), p(0.0, 100.0)]).unwrap();
+        let (_, sigma) = d.length_px(1.0).unwrap();
+        assert!((sigma - 2f64.sqrt()).abs() < 1e-12);
+        let a = Shape::from_points(
+            ToolKind::Angle,
+            vec![p(100.0, 0.0), p(0.0, 0.0), p(0.0, 100.0)],
+        )
+        .unwrap();
+        let Some(Ok(RawReading::Angle(est))) = a.raw_geometry(1.0) else {
+            panic!("se esperaba un ángulo");
+        };
+        assert!((est.value - 90.0).abs() < 1e-9);
+        assert!(est.margin > 0.5 && est.margin < 2.0, "{}", est.margin);
+    }
+
+    #[test]
+    fn set_point_moves_and_validates() {
+        let mut s =
+            Shape::from_points(ToolKind::Rectangle, vec![p(0.0, 0.0), p(1.0, 1.0)]).unwrap();
+        s.set_point(1, p(5.0, 5.0)).unwrap();
+        assert_eq!(s.points()[1], p(5.0, 5.0));
+        assert!(s.set_point(2, p(0.0, 0.0)).is_err());
+        assert!(s.set_point(0, p(f64::INFINITY, 0.0)).is_err());
+        assert_eq!(s.points()[0], p(0.0, 0.0));
+        let mut r = Shape::ratio(MeasurementId::from_raw(1), MeasurementId::from_raw(2));
+        assert!(r.set_point(0, p(0.0, 0.0)).is_err());
+        assert!(r.points().is_empty());
+    }
+}

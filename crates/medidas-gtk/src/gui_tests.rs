@@ -1,0 +1,1087 @@
+//! Pruebas de la interfaz real (necesitan un display). Construyen la `Ui`
+//! completa e invocan sus operaciones de alto nivel o emiten las señales de
+//! los widgets, sin herramientas de automatización de entrada.
+//!
+//! Van marcadas `#[ignore]`: abren una ventana y GTK solo admite un hilo por
+//! proceso, así que se ejecutan de una en una:
+//!
+//! ```text
+//! ./cargo-box test -p medidas-gtk gui_ -- --ignored --exact gui_tests::<nombre>
+//! ```
+
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+
+use glib::translate::IntoGlib;
+use gtk::prelude::*;
+use gtk::{gdk, gio, glib};
+use medidas_core::{LengthUnit, Point, Shape, ToolKind, Unit};
+
+use crate::hit::Owner;
+use crate::state::Tool;
+use crate::ui::Ui;
+use crate::window;
+
+fn setup() -> (gtk::Application, Rc<Ui>, PathBuf) {
+    gtk::init().expect("hace falta un display para estas pruebas");
+    let app = gtk::Application::new(
+        Some("net.medidas.LunPruebas"),
+        gio::ApplicationFlags::NON_UNIQUE,
+    );
+    app.register(gio::Cancellable::NONE).expect("registro");
+    window::install_css();
+    let ui = window::build(&app);
+    ui.window.present();
+    let dir = std::env::temp_dir().join(format!("medidas-gui-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    (app, ui, dir)
+}
+
+fn pump() {
+    let ctx = glib::MainContext::default();
+    for _ in 0..50 {
+        while ctx.iteration(false) {}
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+fn png(dir: &Path, name: &str, w: i32, h: i32) -> PathBuf {
+    let data = vec![180u8; (w * h * 4) as usize];
+    let tex = gdk::MemoryTexture::new(
+        w,
+        h,
+        gdk::MemoryFormat::R8g8b8a8,
+        &glib::Bytes::from_owned(data),
+        (w * 4) as usize,
+    );
+    let p = dir.join(name);
+    std::fs::write(&p, tex.save_to_png_bytes()).unwrap();
+    p
+}
+
+fn descendants(w: &gtk::Widget, out: &mut Vec<gtk::Widget>) {
+    let mut c = w.first_child();
+    while let Some(child) = c {
+        out.push(child.clone());
+        descendants(&child, out);
+        c = child.next_sibling();
+    }
+}
+
+fn find<T: IsA<gtk::Widget>>(root: &impl IsA<gtk::Widget>, pred: impl Fn(&T) -> bool) -> Option<T> {
+    let mut all = Vec::new();
+    descendants(root.upcast_ref(), &mut all);
+    all.into_iter()
+        .filter_map(|w| w.downcast::<T>().ok())
+        .find(|w| pred(w))
+}
+
+fn button(root: &impl IsA<gtk::Widget>, label: &str) -> gtk::Button {
+    find::<gtk::Button>(root, |b| b.label().is_some_and(|l| l == label))
+        .unwrap_or_else(|| panic!("no hay botón «{label}»"))
+}
+
+fn measurements(ui: &Ui) -> usize {
+    ui.state
+        .borrow()
+        .active_image()
+        .map_or(0, |i| i.measurements().len())
+}
+
+fn add_distance(ui: &Rc<Ui>, a: (f64, f64), b: (f64, f64)) -> medidas_core::MeasurementId {
+    let id = {
+        let mut st = ui.state.borrow_mut();
+        let img = st.active.unwrap();
+        let shape = Shape::from_points(
+            ToolKind::Distance,
+            vec![Point::new(a.0, a.1), Point::new(b.0, b.1)],
+        )
+        .unwrap();
+        st.editor.add_measurement(img, shape).unwrap()
+    };
+    ui.refresh_all();
+    id
+}
+
+fn click_toast_undo(ui: &Ui) {
+    assert!(
+        ui.toast.button.is_visible(),
+        "el aviso no ofrece deshacer: «{}»",
+        ui.toast.label.text()
+    );
+    ui.toast.button.emit_clicked();
+    pump();
+}
+
+fn rss_kb() -> u64 {
+    std::fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|s| {
+            s.lines()
+                .find(|l| l.starts_with("VmRSS:"))
+                .and_then(|l| l.split_whitespace().nth(1))
+                .and_then(|v| v.parse().ok())
+        })
+        .unwrap_or(0)
+}
+
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
+fn gui_banner_close_does_not_panic() {
+    let (_app, ui, dir) = setup();
+    ui.import_paths(vec![png(&dir, "a.png", 64, 48)]);
+    assert!(ui.banner.reveals_child());
+    let close = ui
+        .banner
+        .child()
+        .and_then(|b| b.last_child())
+        .and_then(|w| w.downcast::<gtk::Button>().ok())
+        .unwrap();
+    close.emit_clicked();
+    assert!(!ui.banner.reveals_child());
+}
+
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
+fn gui_distance_flow_undo_and_empty_state() {
+    let (_app, ui, dir) = setup();
+    ui.import_paths(vec![png(&dir, "a.png", 200, 100)]);
+    assert!(ui.state.borrow().raster.is_some());
+    ui.set_tool(Tool::Measure(ToolKind::Distance));
+    // Doble clic sobre el primer punto: no debe duplicarlo.
+    ui.canvas_click(10.0, 10.0, 1000);
+    ui.canvas_click(10.0, 10.0, 1100);
+    assert_eq!(ui.state.borrow().pending.len(), 1);
+    ui.canvas_click(50.0, 10.0, 3000);
+    assert_eq!(measurements(&ui), 1);
+    let sel = ui.state.borrow().selection;
+    assert!(matches!(sel, Some(Owner::Measurement(_))));
+    assert_eq!(ui.inspector.meas_ids.borrow().len(), 1);
+
+    ui.delete_selection();
+    assert_eq!(measurements(&ui), 0);
+    assert_eq!(ui.state.borrow().selection, None);
+    click_toast_undo(&ui);
+    assert_eq!(measurements(&ui), 1);
+
+    // Supr sin selección no hace nada.
+    ui.select(None);
+    ui.delete_selection();
+    assert_eq!(measurements(&ui), 1);
+
+    // Deshacer hasta quitar la única imagen: estado vacío coherente.
+    ui.undo();
+    ui.undo();
+    let st = ui.state.borrow();
+    assert!(!st.has_images());
+    assert!(st.active.is_none());
+    assert!(st.raster.is_none(), "la textura sigue en memoria");
+    assert_eq!(ui.stack.visible_child_name().as_deref(), Some("empty"));
+}
+
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
+fn gui_polyline_double_click() {
+    let (_app, ui, dir) = setup();
+    ui.import_paths(vec![png(&dir, "a.png", 200, 200)]);
+    ui.set_tool(Tool::Measure(ToolKind::Polyline));
+    ui.canvas_click(10.0, 10.0, 0);
+    ui.canvas_click(60.0, 10.0, 1000);
+    ui.canvas_click(60.0, 60.0, 2000);
+    ui.canvas_click(60.0, 60.0, 2100);
+    assert_eq!(measurements(&ui), 1);
+    let pts = ui.state.borrow().active_image().unwrap().measurements()[0]
+        .shape()
+        .points()
+        .len();
+    assert_eq!(pts, 3, "el doble clic añadió un punto repetido");
+    assert!(ui.state.borrow().pending.is_empty());
+}
+
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
+fn gui_polyline_double_click_on_last_placed_point_finishes() {
+    let (_app, ui, dir) = setup();
+    ui.import_paths(vec![png(&dir, "a.png", 200, 200)]);
+    ui.set_tool(Tool::Measure(ToolKind::Polyline));
+    ui.canvas_click(10.0, 10.0, 0);
+    ui.canvas_click(60.0, 10.0, 1000);
+    // Pausa y doble clic sobre el último punto ya colocado.
+    ui.canvas_click(60.0, 10.0, 3000);
+    ui.canvas_click(60.0, 10.0, 3100);
+    assert_eq!(
+        measurements(&ui),
+        1,
+        "el doble clic no terminó la polilínea"
+    );
+}
+
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
+fn gui_ratio_same_measurement_twice() {
+    let (_app, ui, dir) = setup();
+    ui.import_paths(vec![png(&dir, "a.png", 300, 300)]);
+    let a = add_distance(&ui, (0.0, 0.0), (100.0, 0.0));
+    let b = add_distance(&ui, (0.0, 100.0), (50.0, 100.0));
+    ui.set_tool(Tool::Measure(ToolKind::Ratio));
+    ui.canvas_click(50.0, 0.0, 0);
+    ui.canvas_click(50.0, 0.0, 1000);
+    assert_eq!(measurements(&ui), 2);
+    assert_eq!(ui.state.borrow().ratio_first, Some(a));
+    ui.canvas_click(25.0, 100.0, 2000);
+    assert_eq!(measurements(&ui), 3);
+    let _ = b;
+    // Deshacer la proporción no deja una selección colgante.
+    ui.undo();
+    assert_eq!(ui.state.borrow().selection, None);
+    ui.delete_selection();
+    assert_eq!(measurements(&ui), 2);
+}
+
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
+fn gui_calibration_popover_accept_and_undo() {
+    let (_app, ui, dir) = setup();
+    ui.import_paths(vec![png(&dir, "a.png", 300, 300)]);
+    pump();
+    ui.set_tool(Tool::Calibrate);
+    let v = ui.state.borrow().view;
+    let (x0, y0) = v.to_screen(Point::new(10.0, 10.0));
+    let (x1, y1) = v.to_screen(Point::new(10.0, 110.0));
+    ui.canvas_click(x0, y0, 0);
+    ui.canvas_click(x1, y1, 2000);
+    pump();
+    let popover = find::<gtk::Popover>(&ui.canvas, |_| true).expect("no se abrió el popover");
+    assert!(popover.is_visible());
+    let entries: Vec<gtk::Entry> = {
+        let mut all = Vec::new();
+        descendants(popover.upcast_ref(), &mut all);
+        all.into_iter().filter_map(|w| w.downcast().ok()).collect()
+    };
+    entries[1].set_text("170");
+    button(&popover, "Aceptar").emit_clicked();
+    pump();
+    {
+        let st = ui.state.borrow();
+        let img = st.active_image().unwrap();
+        assert_eq!(img.references().len(), 1);
+        assert_eq!(img.display_unit(), Unit::Length(LengthUnit::Centimeter));
+        assert_eq!(st.tool, Tool::Select);
+        assert!(st.pending.is_empty());
+        assert!(matches!(st.selection, Some(Owner::Reference(_))));
+    }
+    click_toast_undo(&ui);
+    let st = ui.state.borrow();
+    let img = st.active_image().unwrap();
+    assert!(img.references().is_empty());
+    assert_eq!(img.display_unit(), Unit::Pixel);
+}
+
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
+fn gui_calibration_keep_tracing() {
+    let (_app, ui, dir) = setup();
+    ui.import_paths(vec![png(&dir, "a.png", 300, 300)]);
+    pump();
+    ui.set_tool(Tool::Calibrate);
+    let v = ui.state.borrow().view;
+    let s = |x: f64, y: f64| v.to_screen(Point::new(x, y));
+    let (a, b, c) = (s(10.0, 10.0), s(10.0, 110.0), s(60.0, 160.0));
+    ui.canvas_click(a.0, a.1, 0);
+    ui.canvas_click(b.0, b.1, 2000);
+    pump();
+    let popover = find::<gtk::Popover>(&ui.canvas, |_| true).unwrap();
+    button(&popover, "Seguir trazando").emit_clicked();
+    pump();
+    assert_eq!(ui.state.borrow().pending.len(), 2);
+    assert_eq!(ui.state.borrow().tool, Tool::Calibrate);
+    ui.canvas_click(c.0, c.1, 4000);
+    assert_eq!(ui.state.borrow().pending.len(), 3);
+    ui.finish_path();
+    pump();
+    let popover = find::<gtk::Popover>(&ui.canvas, |p| p.is_visible()).expect("segundo popover");
+    // Cerrar sin aceptar cancela el trazo.
+    popover.popdown();
+    pump();
+    assert!(ui.state.borrow().pending.is_empty());
+}
+
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
+fn gui_custom_unit_toast_undo_removes_the_unit() {
+    let (_app, ui, dir) = setup();
+    ui.import_paths(vec![png(&dir, "a.png", 300, 300)]);
+    let m = add_distance(&ui, (0.0, 0.0), (0.0, 40.0));
+    ui.select(Some(Owner::Measurement(m)));
+    let entry = find::<gtk::Entry>(&ui.inspector.sel_box, |_| true).unwrap();
+    entry.set_text("cabezas");
+    button(&ui.inspector.sel_box, "Definir unidad").emit_clicked();
+    pump();
+    {
+        let st = ui.state.borrow();
+        let img = st.active_image().unwrap();
+        assert_eq!(img.custom_units().len(), 1);
+        assert!(matches!(img.display_unit(), Unit::Custom(_)));
+    }
+    click_toast_undo(&ui);
+    let st = ui.state.borrow();
+    let img = st.active_image().unwrap();
+    assert_eq!(img.display_unit(), Unit::Pixel);
+    assert!(
+        img.custom_units().is_empty(),
+        "«Deshacer» del aviso dejó creada la unidad"
+    );
+}
+
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
+fn gui_bad_files_are_reported() {
+    let (_app, ui, dir) = setup();
+    let fake = dir.join("falsa.png");
+    std::fs::write(&fake, b"esto no es una imagen").unwrap();
+    ui.import_paths(vec![fake]);
+    assert!(!ui.state.borrow().has_images());
+    assert!(ui.toast.label.text().contains("no es una imagen"));
+
+    let bad = dir.join("roto.lum");
+    std::fs::write(&bad, b"LUM\0basura").unwrap();
+    ui.open_path(bad);
+    assert!(ui.toast.label.text().contains("No se pudo abrir"));
+    assert!(!ui.state.borrow().has_images());
+}
+
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
+fn gui_save_as_round_trip_and_reopen() {
+    let (_app, ui, dir) = setup();
+    ui.import_paths(vec![png(&dir, "a.png", 120, 80)]);
+    add_distance(&ui, (0.0, 0.0), (30.0, 40.0));
+    let path = dir.join("doc.lum");
+    ui.state
+        .borrow_mut()
+        .editor
+        .save_as(&medidas_core::LumStore, path.clone())
+        .unwrap();
+    ui.refresh_all();
+    assert!(!ui.state.borrow().editor.is_modified());
+    ui.open_path(path);
+    let st = ui.state.borrow();
+    assert_eq!(st.active_image().unwrap().measurements().len(), 1);
+    assert!(st.raster.is_some());
+}
+
+/// Una ronda de `refresh_all` reconstruye las filas: las anteriores deben
+/// liberarse (si no, cada edición acumula widgets en memoria).
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
+fn gui_rebuilt_rows_are_released() {
+    let (_app, ui, dir) = setup();
+    ui.import_paths(vec![png(&dir, "a.png", 300, 300)]);
+    add_distance(&ui, (0.0, 0.0), (0.0, 40.0));
+    pump();
+
+    let entry = find::<gtk::Entry>(&ui.inspector.meas_list, |_| true).unwrap();
+    let entry_weak = entry.downgrade();
+    drop(entry);
+    let menu = find::<gtk::MenuButton>(&ui.sidebar.list, |_| true).unwrap();
+    let popover_weak = menu.popover().unwrap().downgrade();
+    drop(menu);
+
+    ui.refresh_all();
+    pump();
+    let mut leaks = Vec::new();
+    if entry_weak.upgrade().is_some() {
+        leaks.push("fila de medida (Entry del inspector)");
+    }
+    if popover_weak.upgrade().is_some() {
+        leaks.push("popover de renombrar de la barra lateral");
+    }
+    assert!(leaks.is_empty(), "no se liberan: {leaks:?}");
+}
+
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
+fn gui_calibration_popover_is_released() {
+    let (_app, ui, dir) = setup();
+    ui.import_paths(vec![png(&dir, "a.png", 300, 300)]);
+    pump();
+    ui.set_tool(Tool::Calibrate);
+    ui.canvas_click(100.0, 100.0, 0);
+    ui.canvas_click(100.0, 200.0, 2000);
+    pump();
+    let popover = find::<gtk::Popover>(&ui.canvas, |_| true).unwrap();
+    let weak = popover.downgrade();
+    popover.popdown();
+    drop(popover);
+    pump();
+    assert!(
+        weak.upgrade().is_none(),
+        "el popover de calibración no se libera"
+    );
+}
+
+/// Crecimiento de memoria al repetir `refresh_all` (lo que ocurre tras
+/// cada edición).
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
+fn gui_rss_growth_on_refresh() {
+    let (_app, ui, dir) = setup();
+    ui.import_paths(vec![png(&dir, "a.png", 300, 300)]);
+    for i in 0..30 {
+        add_distance(&ui, (0.0, i as f64), (100.0, i as f64 + 5.0));
+    }
+    pump();
+    let before = rss_kb();
+    for _ in 0..1000 {
+        ui.refresh_all();
+    }
+    pump();
+    let after = rss_kb();
+    eprintln!("RSS antes {before} kB, después de 1000 refresh_all {after} kB");
+}
+
+/// Clic real en una fila de la barra lateral: emite las señales del gesto
+/// de la `ListBox` como lo haría GTK. Al seleccionar se reconstruye la lista
+/// desde su propio manejador.
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
+fn gui_sidebar_click_switches_image() {
+    let (_app, ui, dir) = setup();
+    ui.import_paths(vec![png(&dir, "a.png", 50, 50), png(&dir, "b.png", 60, 60)]);
+    pump();
+    let first = ui.state.borrow().editor.document().images()[0].id();
+    assert_ne!(ui.state.borrow().active, Some(first));
+    let list = &ui.sidebar.list;
+    let row = list.row_at_index(0).unwrap();
+    let bounds = row.compute_bounds(list).expect("fila sin asignar");
+    let y = bounds.y() as f64 + bounds.height() as f64 / 2.0;
+    let click = list
+        .observe_controllers()
+        .into_iter()
+        .filter_map(|c| c.ok()?.downcast::<gtk::GestureClick>().ok())
+        .next()
+        .unwrap();
+    drop(row);
+    click.emit_by_name::<()>("pressed", &[&1i32, &10.0f64, &y]);
+    click.emit_by_name::<()>("released", &[&1i32, &10.0f64, &y]);
+    pump();
+    assert_eq!(ui.state.borrow().active, Some(first));
+}
+
+/// Teclas a través del controlador real de la ventana.
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
+fn gui_keys_through_window_controller() {
+    let (_app, ui, dir) = setup();
+    ui.import_paths(vec![png(&dir, "a.png", 300, 300)]);
+    pump();
+    let keys = ui
+        .window
+        .observe_controllers()
+        .into_iter()
+        .filter_map(|c| c.ok()?.downcast::<gtk::EventControllerKey>().ok())
+        .next()
+        .unwrap();
+    let press = |k: gdk::Key| {
+        keys.emit_by_name::<bool>(
+            "key-pressed",
+            &[&k.into_glib(), &0u32, &gdk::ModifierType::empty()],
+        )
+    };
+    let m = add_distance(&ui, (0.0, 0.0), (100.0, 100.0));
+    ui.select(Some(Owner::Measurement(m)));
+    assert!(press(gdk::Key::Delete));
+    assert_eq!(measurements(&ui), 0);
+    assert!(press(gdk::Key::d));
+    assert_eq!(ui.state.borrow().tool, Tool::Measure(ToolKind::Distance));
+    ui.canvas_click(10.0, 10.0, 0);
+    assert!(press(gdk::Key::Escape));
+    assert!(ui.state.borrow().pending.is_empty());
+    assert!(press(gdk::Key::Escape));
+    assert_eq!(ui.state.borrow().tool, Tool::Select);
+    assert!(press(gdk::Key::space));
+    assert!(ui.state.borrow().space_down);
+}
+
+/// «Deshacer» del aviso debe deshacer lo que anuncia, no la última acción.
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
+fn gui_toast_undo_targets_the_announced_action() {
+    let (_app, ui, dir) = setup();
+    ui.import_paths(vec![png(&dir, "a.png", 300, 300)]);
+    let a = add_distance(&ui, (0.0, 0.0), (100.0, 0.0));
+    ui.select(Some(Owner::Measurement(a)));
+    ui.delete_selection(); // aviso «Medida eliminada · Deshacer»
+                           // Antes de que caduque el aviso, el usuario mide otra cosa.
+    ui.set_tool(Tool::Measure(ToolKind::Distance));
+    ui.canvas_click(10.0, 200.0, 0);
+    ui.canvas_click(90.0, 200.0, 2000);
+    assert_eq!(measurements(&ui), 1);
+    click_toast_undo(&ui);
+    let st = ui.state.borrow();
+    let img = st.active_image().unwrap();
+    assert!(
+        img.measurement(a).is_some(),
+        "«Deshacer» no restauró la medida eliminada: deshizo la medida nueva"
+    );
+}
+
+// ----- Verificación (segunda revisión) -----
+
+fn key_controller(ui: &Ui) -> gtk::EventControllerKey {
+    ui.window
+        .observe_controllers()
+        .into_iter()
+        .filter_map(|c| c.ok()?.downcast::<gtk::EventControllerKey>().ok())
+        .next()
+        .unwrap()
+}
+
+fn press_key(keys: &gtk::EventControllerKey, k: gdk::Key) -> bool {
+    keys.emit_by_name::<bool>(
+        "key-pressed",
+        &[&k.into_glib(), &0u32, &gdk::ModifierType::empty()],
+    )
+}
+
+fn unit_names(ui: &Ui) -> Vec<String> {
+    let m = &ui.inspector.unit_model;
+    (0..m.n_items())
+        .filter_map(|i| m.string(i).map(|s| s.to_string()))
+        .collect()
+}
+
+/// Documento con una imagen, una distancia y una unidad personalizada con
+/// el nombre dado. Dos documentos creados así tienen los mismos ids.
+fn doc_with_unit(dir: &Path, file: &str, unit: &str, measurement: &str) -> PathBuf {
+    let bytes = std::fs::read(png(dir, &format!("{file}.png"), 100, 100)).unwrap();
+    let mut ed = medidas_core::Editor::new();
+    let img = ed.add_image(file, bytes, 100, 100).unwrap();
+    let shape = Shape::from_points(
+        ToolKind::Distance,
+        vec![Point::new(0.0, 0.0), Point::new(0.0, 50.0)],
+    )
+    .unwrap();
+    let m = ed.add_measurement(img, shape).unwrap();
+    ed.rename_measurement(img, m, measurement).unwrap();
+    let u = ed
+        .add_custom_unit(img, unit, Point::new(0.0, 0.0), Point::new(0.0, 25.0))
+        .unwrap();
+    ed.set_display_unit(img, Unit::Custom(u)).unwrap();
+    let path = dir.join(format!("{file}.lum"));
+    ed.save_as(&medidas_core::LumStore, path.clone()).unwrap();
+    path
+}
+
+/// Un aviso con «Deshacer» del documento anterior no debe deshacer nada en
+/// el documento recién abierto (las revisiones se repiten).
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
+fn gui_toast_undo_does_not_cross_documents() {
+    let (_app, ui, dir) = setup();
+    let b = doc_with_unit(&dir, "b", "manos", "Brazo");
+    ui.import_paths(vec![png(&dir, "a.png", 100, 100)]);
+    let m = add_distance(&ui, (0.0, 0.0), (0.0, 30.0));
+    ui.select(Some(Owner::Measurement(m)));
+    ui.delete_selection();
+    assert!(ui.toast.button.is_visible());
+    ui.state.borrow_mut().editor = medidas_core::Editor::new(); // sin cambios: abre sin preguntar
+    ui.open_path(b);
+    pump();
+    // Dos acciones en el documento nuevo: su revisión alcanza la del aviso.
+    add_distance(&ui, (10.0, 0.0), (10.0, 30.0));
+    add_distance(&ui, (20.0, 0.0), (20.0, 30.0));
+    let before = measurements(&ui);
+    ui.toast_undo_clicked();
+    pump();
+    assert_eq!(
+        measurements(&ui),
+        before,
+        "el aviso deshizo algo del otro documento"
+    );
+}
+
+/// Ctrl+Z con el foco en el nombre de una medida es del campo, no del
+/// documento; las teclas sueltas tampoco cambian de herramienta.
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
+fn gui_text_field_keeps_ctrl_z_and_single_keys() {
+    let (_app, ui, dir) = setup();
+    ui.import_paths(vec![png(&dir, "a.png", 300, 300)]);
+    add_distance(&ui, (0.0, 0.0), (0.0, 40.0));
+    pump();
+    let entry = find::<gtk::Entry>(&ui.inspector.meas_list, |_| true).unwrap();
+    assert!(entry.grab_focus());
+    pump();
+    let keys = key_controller(&ui);
+    assert!(
+        !press_key(&keys, gdk::Key::d),
+        "la tecla se trató como atajo"
+    );
+    assert_eq!(ui.state.borrow().tool, Tool::Select);
+    assert!(!press_key(&keys, gdk::Key::Delete));
+    assert_eq!(measurements(&ui), 1);
+    gio::prelude::ActionGroupExt::activate_action(&ui.window, "undo", None);
+    pump();
+    assert_eq!(
+        measurements(&ui),
+        1,
+        "Ctrl+Z en el campo deshizo el documento"
+    );
+    ui.header.undo.emit_clicked();
+    pump();
+    assert_eq!(measurements(&ui), 0);
+}
+
+/// Selección aplazada en la barra lateral de una imagen que se quita antes
+/// de que se ejecute: no debe dejar una imagen activa inexistente.
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
+fn gui_deferred_sidebar_selection_of_removed_image() {
+    let (_app, ui, dir) = setup();
+    ui.import_paths(vec![png(&dir, "a.png", 50, 50), png(&dir, "b.png", 60, 60)]);
+    pump();
+    let first = ui.state.borrow().editor.document().images()[0].id();
+    let row = ui.sidebar.list.row_at_index(0).unwrap();
+    ui.sidebar.list.select_row(Some(&row)); // encola set_active(first)
+    ui.state.borrow_mut().editor.remove_image(first).unwrap();
+    ui.refresh();
+    pump();
+    let st = ui.state.borrow();
+    assert!(st
+        .active
+        .is_some_and(|id| st.editor.document().image(id).is_some()));
+    assert!(st.raster.is_some());
+}
+
+/// Fugas con ediciones reales (no `refresh_all`): añadir y borrar medidas
+/// con clics, abrir y cerrar el popover de renombrar, cambiar de imagen.
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
+fn gui_rss_and_widgets_with_real_edits() {
+    let (_app, ui, dir) = setup();
+    ui.import_paths(vec![
+        png(&dir, "a.png", 300, 300),
+        png(&dir, "b.png", 300, 300),
+    ]);
+    pump();
+    let ids: Vec<_> = ui
+        .state
+        .borrow()
+        .editor
+        .document()
+        .images()
+        .iter()
+        .map(|i| i.id())
+        .collect();
+    for i in 0..10 {
+        add_distance(&ui, (0.0, i as f64), (100.0, i as f64 + 5.0));
+    }
+    let round = |n: usize| {
+        for k in 0..n {
+            ui.set_tool(Tool::Measure(ToolKind::Distance));
+            let t = (k as u32) * 10_000;
+            ui.canvas_click(20.0, 150.0, t);
+            ui.canvas_click(120.0, 150.0, t + 2000);
+            ui.delete_selection();
+            if let Some(menu) = find::<gtk::MenuButton>(&ui.sidebar.list, |_| true) {
+                menu.popup();
+                menu.popdown();
+            }
+            ui.set_active(ids[k % 2]);
+            let ctx = glib::MainContext::default();
+            while ctx.iteration(false) {}
+        }
+        pump();
+    };
+    round(50);
+    let entry_weak = find::<gtk::Entry>(&ui.inspector.meas_list, |_| true)
+        .unwrap()
+        .downgrade();
+    let before = rss_kb();
+    round(500);
+    let after = rss_kb();
+    eprintln!(
+        "RSS antes {before} kB, tras 500 rondas de edición {after} kB ({:+} kB)",
+        after as i64 - before as i64
+    );
+    // Más rondas solo si se pide (para ver si el crecimiento es lineal).
+    let extra: usize = std::env::var("MEDIDAS_RONDAS_EXTRA")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
+    for i in 0..extra {
+        round(500);
+        eprintln!("  tras {} rondas más: {} kB", (i + 1) * 500, rss_kb());
+    }
+    assert!(entry_weak.upgrade().is_none(), "filas viejas sin liberar");
+    // El historial guarda 200 entradas (pequeñas): el crecimiento debe ser
+    // de decenas de kB, no de MB.
+    assert!(after < before + 4096, "crece {} kB", after - before);
+}
+
+fn proc_status_kb(field: &str) -> u64 {
+    std::fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|s| {
+            s.lines()
+                .find(|l| l.starts_with(field))
+                .and_then(|l| l.split_whitespace().nth(1))
+                .and_then(|v| v.parse().ok())
+        })
+        .unwrap_or(0)
+}
+
+/// Tiempo de CPU del proceso (usuario + sistema) en ms.
+fn cpu_ms() -> u64 {
+    let stat = std::fs::read_to_string("/proc/self/stat").unwrap_or_default();
+    let after = stat.rsplit(')').next().unwrap_or("");
+    let f: Vec<u64> = after
+        .split_whitespace()
+        .map(|v| v.parse().unwrap_or(0))
+        .collect();
+    // Campos 14 y 15 de stat (11 y 12 tras «) estado»), en ticks de 10 ms.
+    (f.get(11).copied().unwrap_or(0) + f.get(12).copied().unwrap_or(0)) * 10
+}
+
+/// Banco de pruebas del coste de pintar una imagen grande (no comprueba
+/// nada; solo mide). La imagen se pinta desde una `cairo::ImageSurface`
+/// (ver `paint::Raster`). Se activa con `MEDIDAS_BENCH=<ancho>x<alto>[a]`
+/// (`a`: PNG con canal alfa) y el renderizador con `GSK_RENDERER`.
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
+fn gui_bench_big_image_repaint() {
+    let Ok(spec) = std::env::var("MEDIDAS_BENCH") else {
+        eprintln!("MEDIDAS_BENCH no definido: no se mide nada");
+        return;
+    };
+    let alpha = spec.ends_with('a');
+    let (w, h) = spec
+        .trim_end_matches('a')
+        .split_once('x')
+        .map(|(a, b)| (a.parse::<i32>().unwrap(), b.parse::<i32>().unwrap()))
+        .unwrap();
+    let (_app, ui, dir) = setup();
+    let path = dir.join(format!("big-{w}x{h}-{alpha}.png"));
+    if !path.exists() {
+        let bpp = if alpha { 4 } else { 3 };
+        let mut data = vec![0u8; (w * h * bpp) as usize];
+        for (i, b) in data.iter_mut().enumerate() {
+            *b = (i.wrapping_mul(2_654_435_761) >> 13) as u8;
+        }
+        let format = if alpha {
+            gdk::MemoryFormat::R8g8b8a8
+        } else {
+            gdk::MemoryFormat::R8g8b8
+        };
+        let tex = gdk::MemoryTexture::new(
+            w,
+            h,
+            format,
+            &glib::Bytes::from_owned(data),
+            (w * bpp) as usize,
+        );
+        std::fs::write(&path, tex.save_to_png_bytes()).unwrap();
+    }
+    pump();
+    let base = (proc_status_kb("VmRSS:"), proc_status_kb("VmHWM:"));
+    ui.import_paths(vec![path]);
+    let frames = Rc::new(std::cell::Cell::new(0u64));
+    let clock = ui.canvas.frame_clock().expect("sin frame clock");
+    {
+        let frames = frames.clone();
+        clock.connect_after_paint(move |_| frames.set(frames.get() + 1));
+    }
+    let ctx = glib::MainContext::default();
+    // Cada fotograma desplaza la vista medio píxel (ida y vuelta): el nodo
+    // de la imagen cambia y el renderizador no puede reutilizar lo pintado,
+    // como al desplazar, hacer zoom o arrastrar con la imagen debajo.
+    let flip = std::cell::Cell::new(false);
+    let frame = || {
+        let n = frames.get();
+        flip.set(!flip.get());
+        ui.state.borrow_mut().view.offset_x += if flip.get() { 0.5 } else { -0.5 };
+        ui.canvas.queue_draw();
+        let t = std::time::Instant::now();
+        while frames.get() == n && t.elapsed().as_secs() < 10 {
+            ctx.iteration(true);
+        }
+    };
+    frame();
+    frame();
+    pump();
+    eprintln!(
+        "renderer={} imagen {w}x{h} alfa={alpha}: base RSS {} kB; tras cargar y pintar RSS {} kB, HWM {} kB",
+        std::env::var("GSK_RENDERER").unwrap_or_default(),
+        base.0,
+        proc_status_kb("VmRSS:"),
+        proc_status_kb("VmHWM:")
+    );
+    let n = 30;
+    let measure = |label: &str| {
+        let (c0, t0) = (cpu_ms(), std::time::Instant::now());
+        for _ in 0..n {
+            frame();
+        }
+        let (cpu, wall) = (cpu_ms() - c0, t0.elapsed().as_millis());
+        eprintln!(
+            "  {label}: {:.1} ms/fotograma (pared), {:.1} ms CPU/fotograma; RSS {} kB, HWM {} kB",
+            wall as f64 / n as f64,
+            cpu as f64 / n as f64,
+            proc_status_kb("VmRSS:"),
+            proc_status_kb("VmHWM:")
+        );
+    };
+    measure("ajustada a la ventana");
+    for z in [2.9, 4.0] {
+        ui.zoom_actual();
+        frame();
+        ui.state.borrow_mut().view.zoom = z;
+        frame();
+        measure(&format!("zoom {z}x sin lupa"));
+    }
+    ui.zoom_actual();
+    frame();
+    measure("al 100 %");
+    ui.set_tool(Tool::Measure(ToolKind::Distance));
+    ui.state.borrow_mut().cursor = Some((300.0, 300.0));
+    frame();
+    measure("al 100 % con lupa");
+    ui.zoom_fit();
+    frame();
+    measure("ajustada con lupa");
+}
+
+/// Nodos cairo y recortes de un árbol de nodos: `(tipo, límites)`.
+fn cairo_and_clip_nodes(node: &gtk::gsk::RenderNode, out: &mut Vec<(String, gtk::graphene::Rect)>) {
+    use gtk::gsk;
+    let ty = node.node_type();
+    if let Some(c) = node.downcast_ref::<gsk::ContainerNode>() {
+        for i in 0..c.n_children() {
+            cairo_and_clip_nodes(&c.child(i), out);
+        }
+    } else if let Some(c) = node.downcast_ref::<gsk::ClipNode>() {
+        out.push(("clip".to_owned(), c.clip()));
+        cairo_and_clip_nodes(&c.child(), out);
+    } else if ty == gsk::RenderNodeType::CairoNode {
+        out.push(("cairo".to_owned(), node.bounds()));
+    }
+}
+
+/// Causa del «rastro de rectángulos» al trazar: el renderizador cairo solo
+/// repinta la región dañada (diferencia entre los nodos de un fotograma y
+/// el anterior) y, en los bordes de esa región, el antialiasing de los
+/// trazos y el filtrado bilineal de pixman no coinciden con lo ya pintado.
+/// GTK no ofrece leer el resultado del repintado incremental de la ventana
+/// (`WidgetPaintable` y `render_texture` pintan de cero), así que se
+/// comprueba la estructura que lo impide: la escena es un nodo cairo con los
+/// límites enteros del lienzo completo, idénticos entre fotogramas (un nodo
+/// cairo no se puede comparar: cada fotograma daña el lienzo entero), y
+/// todos los nodos cairo y recortes tienen límites enteros dentro del lienzo.
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
+fn gui_canvas_nodes_damage_whole_canvas_while_tracing() {
+    let (_app, ui, dir) = setup();
+    ui.import_paths(vec![png(&dir, "a.png", 300, 200)]);
+    pump();
+    ui.set_tool(Tool::Calibrate);
+    let v = ui.state.borrow().view;
+    let (x0, y0) = v.to_screen(Point::new(20.0, 20.0));
+    ui.canvas_click(x0, y0, 0);
+    let (w, h) = ui.canvas.size();
+    assert!(w > 200.0 && h > 200.0, "lienzo demasiado pequeño: {w}x{h}");
+    let mut frames = Vec::new();
+    // Cursor (banda elástica y lupa) en posiciones con fracciones.
+    for (cx, cy) in [
+        (x0 + 40.3, y0 + 25.7),
+        (x0 + 90.6, y0 + 61.2),
+        (w - 3.5, h - 2.25),
+    ] {
+        ui.state.borrow_mut().cursor = Some((cx, cy));
+        assert!(ui.state.borrow().loupe_visible());
+        let snap = gtk::Snapshot::new();
+        crate::paint::paint(&ui, &snap, w, h);
+        let node = snap.to_node().expect("sin nodos");
+        let mut nodes = Vec::new();
+        cairo_and_clip_nodes(&node, &mut nodes);
+        frames.push(nodes);
+    }
+    let whole = gtk::graphene::Rect::new(0.0, 0.0, w as f32, h as f32);
+    for nodes in &frames {
+        let first_cairo = nodes
+            .iter()
+            .find(|(t, _)| t == "cairo")
+            .expect("sin nodo cairo");
+        assert!(
+            first_cairo.1 == whole,
+            "la escena no ocupa el lienzo: {:?}",
+            first_cairo.1
+        );
+        assert!(
+            nodes.iter().filter(|(t, _)| t == "cairo").count() >= 2,
+            "falta el nodo de la lupa"
+        );
+        for (t, r) in nodes {
+            let ints = [r.x(), r.y(), r.width(), r.height()]
+                .iter()
+                .all(|v| v.fract() == 0.0);
+            assert!(ints, "nodo {t} con límites fraccionarios: {r:?}");
+            assert!(
+                r.x() >= 0.0
+                    && r.y() >= 0.0
+                    && r.x() + r.width() <= w as f32
+                    && r.y() + r.height() <= h as f32,
+                "nodo {t} fuera del lienzo: {r:?}"
+            );
+        }
+    }
+}
+
+/// Abrir otro documento cuyos ids coinciden con los del anterior: todo lo
+/// mostrado debe ser del documento nuevo.
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
+fn gui_open_document_with_same_ids_shows_new_names() {
+    let (_app, ui, dir) = setup();
+    let a = doc_with_unit(&dir, "a", "cabezas", "Pierna");
+    let b = doc_with_unit(&dir, "b", "manos", "Brazo");
+    ui.open_path(a);
+    pump();
+    assert!(unit_names(&ui).contains(&"cabezas".to_owned()));
+    ui.open_path(b);
+    pump();
+    let entry = find::<gtk::Entry>(&ui.inspector.meas_list, |_| true).unwrap();
+    assert_eq!(entry.text(), "Brazo");
+    let label = find::<gtk::Label>(&ui.sidebar.list, |_| true).unwrap();
+    assert_eq!(label.text(), "b");
+    let names = unit_names(&ui);
+    assert!(
+        names.contains(&"manos".to_owned()),
+        "«Mostrar en» sigue con las unidades del documento anterior: {names:?}"
+    );
+}
+
+/// El resultado de «Estimar» no debe quedarse mostrando un valor viejo
+/// cuando la medida cambia (antes el panel se reconstruía en cada refresco).
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
+fn gui_estimate_result_is_not_stale_after_edit() {
+    let (_app, ui, dir) = setup();
+    ui.import_paths(vec![png(&dir, "a.png", 300, 300)]);
+    let m = add_distance(&ui, (0.0, 0.0), (0.0, 40.0));
+    ui.select(Some(Owner::Measurement(m)));
+    pump();
+    button(&ui.inspector.sel_box, "Estimar").emit_clicked();
+    let result = find::<gtk::Label>(&ui.inspector.sel_box, |l| l.is_selectable()).unwrap();
+    let first = result.text().to_string();
+    assert!(!first.is_empty());
+    {
+        let mut st = ui.state.borrow_mut();
+        let img = st.active.unwrap();
+        st.editor
+            .move_point(img, m, 1, Point::new(0.0, 120.0))
+            .unwrap();
+        st.editor.finish_gesture();
+    }
+    ui.refresh();
+    pump();
+    let result = find::<gtk::Label>(&ui.inspector.sel_box, |l| l.is_selectable()).unwrap();
+    assert!(
+        result.text().is_empty() || result.text() != first,
+        "sigue mostrando «{first}» con la medida triplicada"
+    );
+}
+
+/// Esc o clic fuera justo tras abrir el popover de calibración (abierto con
+/// un clic) debe cancelar (antes, en menos de 200 ms, se reabría).
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
+fn gui_calibration_fast_close_cancels() {
+    let (_app, ui, dir) = setup();
+    ui.import_paths(vec![png(&dir, "a.png", 300, 300)]);
+    pump();
+    ui.set_tool(Tool::Calibrate);
+    ui.canvas_click(100.0, 100.0, 0);
+    ui.canvas_click(100.0, 200.0, 2000);
+    let popover = find::<gtk::Popover>(&ui.canvas, |_| true).unwrap();
+    popover.popdown(); // lo que haría Esc al instante
+    pump();
+    let reopened = find::<gtk::Popover>(&ui.canvas, |p| p.is_visible()).is_some();
+    let pending = ui.state.borrow().pending.len();
+    // Limpieza para no dejar el popover abierto.
+    std::thread::sleep(std::time::Duration::from_millis(250));
+    if let Some(p) = find::<gtk::Popover>(&ui.canvas, |p| p.is_visible()) {
+        p.popdown();
+    }
+    pump();
+    assert!(
+        !reopened && pending == 0,
+        "Esc rápido no canceló: popover reabierto = {reopened}, puntos pendientes = {pending}"
+    );
+}
+
+/// Dos clics en la papelera antes de que se ejecute el aplazamiento: una
+/// sola baja y el aviso sigue ofreciendo «Deshacer».
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
+fn gui_trash_double_click_deletes_once() {
+    let (_app, ui, dir) = setup();
+    ui.import_paths(vec![png(&dir, "a.png", 300, 300)]);
+    add_distance(&ui, (0.0, 0.0), (0.0, 40.0));
+    add_distance(&ui, (10.0, 0.0), (10.0, 40.0));
+    pump();
+    let trash = find::<gtk::Button>(&ui.inspector.meas_list, |b| {
+        b.tooltip_text()
+            .is_some_and(|t| t.starts_with("Eliminar medida"))
+    })
+    .unwrap();
+    trash.emit_clicked();
+    trash.emit_clicked();
+    pump();
+    assert_eq!(measurements(&ui), 1);
+    assert!(
+        ui.toast.button.is_visible(),
+        "el segundo clic sustituyó el aviso: «{}»",
+        ui.toast.label.text()
+    );
+}
+
+/// Abierto con un clic, el popover de calibración no se cierra con clics
+/// fuera durante el intervalo de doble clic; pasado ese intervalo sigue
+/// abierto (ya con `autohide`), con el trazo intacto, y Esc lo cierra.
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
+fn gui_calibration_popover_gets_autohide_after_double_click_time() {
+    let (_app, ui, dir) = setup();
+    ui.import_paths(vec![png(&dir, "a.png", 300, 300)]);
+    pump();
+    ui.set_tool(Tool::Calibrate);
+    ui.canvas_click(100.0, 100.0, 0);
+    ui.canvas_click(100.0, 200.0, 2000);
+    let popover = find::<gtk::Popover>(&ui.canvas, |_| true).unwrap();
+    assert!(popover.is_visible());
+    assert!(!popover.is_autohide(), "se cerraría con el segundo clic");
+    // El segundo clic de un doble clic sobre el último punto no hace nada.
+    ui.canvas_click(100.0, 200.0, 2100);
+    assert_eq!(ui.state.borrow().pending.len(), 2);
+    let ms = gtk::Settings::default().unwrap().gtk_double_click_time() as u64;
+    let t = std::time::Instant::now();
+    let ctx = glib::MainContext::default();
+    while t.elapsed().as_millis() < (ms + 150) as u128 {
+        ctx.iteration(false);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    pump();
+    assert!(
+        popover.is_visible(),
+        "el cambio de autohide cerró el popover"
+    );
+    assert!(popover.is_autohide());
+    assert_eq!(ui.state.borrow().pending.len(), 2);
+    assert!(ui.state.borrow().calibration_open);
+    assert!(press_key(&key_controller(&ui), gdk::Key::Escape));
+    pump();
+    assert!(!popover.is_visible());
+    assert!(ui.state.borrow().pending.is_empty());
+    assert!(!ui.state.borrow().calibration_open);
+}

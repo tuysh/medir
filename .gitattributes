@@ -1,0 +1,5 @@
+# Fin de línea LF en todas las plataformas: en los runners de Windows git
+# convertiría a CRLF y bash no podría ejecutar los scripts.
+* text=auto eol=lf
+*.ico binary
+*.png binary

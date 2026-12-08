@@ -1,0 +1,652 @@
+use std::path::PathBuf;
+
+use super::crc::Crc32;
+use super::*;
+use crate::app::Editor;
+use crate::domain::presets::find_preset;
+use crate::domain::{
+    ImageId, LengthUnit, Point, RealLength, ReferenceSource, Shape, ToolKind, Unit,
+};
+
+fn p(x: f64, y: f64) -> Point {
+    Point::new(x, y)
+}
+
+/// Documento que usa todas las variantes que el formato debe conservar.
+fn full_document() -> Document {
+    let mut ed = Editor::new();
+    ed.set_marking_error(2.25).unwrap();
+    let a = ed
+        .add_image(
+            "Heroína",
+            vec![0x89, b'P', b'N', b'G', 1, 2, 3, 4],
+            1920,
+            1080,
+        )
+        .unwrap();
+    let b = ed
+        .add_image("Espada", (0..=255u8).collect::<Vec<_>>(), 64, 32)
+        .unwrap();
+
+    let cm = |v| RealLength::new(v, LengthUnit::Centimeter).unwrap();
+    ed.add_reference(
+        a,
+        ReferenceSource::CharacterHeight,
+        vec![p(0.0, 0.0), p(0.0, 340.0)],
+        cm(170.0),
+    )
+    .unwrap();
+    ed.add_reference(
+        a,
+        ReferenceSource::Object {
+            name: "puerta".into(),
+        },
+        vec![p(1.0, 2.0), p(3.5, 200.25), p(4.0, 410.0)],
+        RealLength::with_tolerance(203.0, 5.0, LengthUnit::Centimeter).unwrap(),
+    )
+    .unwrap();
+    ed.add_preset_reference(
+        a,
+        find_preset("card-id1-width").unwrap(),
+        vec![p(5.0, 5.0), p(48.0, 5.0)],
+        None,
+    )
+    .unwrap();
+    let heads = ed
+        .add_custom_unit(a, "cabezas", p(0.0, 0.0), p(0.0, 45.0))
+        .unwrap();
+    ed.set_display_unit(a, Unit::Custom(heads)).unwrap();
+    ed.set_display_unit(b, Unit::Length(LengthUnit::Inch))
+        .unwrap();
+
+    let mut ids = Vec::new();
+    for kind in ToolKind::ALL {
+        let pts = match kind {
+            ToolKind::Ratio => continue,
+            ToolKind::Angle => vec![p(10.0, 0.0), p(0.0, 0.0), p(0.0, 10.0)],
+            ToolKind::Polyline => vec![p(0.0, 0.0), p(1.0, 1.0), p(2.0, 0.5), p(-3.0, 7.0)],
+            _ => vec![p(1.5, 2.5), p(100.0, -20.0)],
+        };
+        ids.push(
+            ed.add_measurement(a, Shape::from_points(kind, pts).unwrap())
+                .unwrap(),
+        );
+    }
+    ed.rename_measurement(a, ids[0], "Pierna «izquierda»")
+        .unwrap();
+    ed.add_measurement(a, Shape::ratio(ids[0], ids[3])).unwrap();
+    ed.transfer_scale(a, ids[0], b, vec![p(0.0, 0.0), p(10.0, 10.0)])
+        .unwrap();
+    ed.document().clone()
+}
+
+fn encode(doc: &Document) -> Vec<u8> {
+    write(Vec::new(), doc).unwrap()
+}
+
+fn decode(bytes: &[u8]) -> Result<Document, LumError> {
+    read(bytes, bytes.len() as u64)
+}
+
+/// Sustituye los 4 últimos bytes por el CRC correcto del resto.
+fn fix_crc(mut bytes: Vec<u8>) -> Vec<u8> {
+    let body = bytes.len() - 4;
+    let mut crc = Crc32::new();
+    crc.update(&bytes[..body]);
+    bytes[body..].copy_from_slice(&crc.finish().to_le_bytes());
+    bytes
+}
+
+/// Cabecera v1 + next_id + error de marcado, sin CRC.
+fn header(version: u16) -> Vec<u8> {
+    let mut v = MAGIC.to_vec();
+    v.extend_from_slice(&version.to_le_bytes());
+    v.extend_from_slice(&0u16.to_le_bytes());
+    v.extend_from_slice(&100u64.to_le_bytes());
+    v.extend_from_slice(&1.5f64.to_le_bytes());
+    v
+}
+
+fn with_trailer(mut v: Vec<u8>) -> Vec<u8> {
+    v.extend_from_slice(&[0; 4]);
+    fix_crc(v)
+}
+
+/// Una imagen mínima hasta justo antes de sus referencias.
+fn image_prefix(v: &mut Vec<u8>, name_len: u32) {
+    v.extend_from_slice(&1u32.to_le_bytes()); // una imagen
+    v.extend_from_slice(&1u64.to_le_bytes()); // id
+    v.extend_from_slice(&name_len.to_le_bytes());
+}
+
+#[test]
+fn round_trip_preserves_everything() {
+    let doc = full_document();
+    let bytes = encode(&doc);
+    assert_eq!(&bytes[..8], &MAGIC);
+    let back = decode(&bytes).unwrap();
+    assert_eq!(back, doc);
+    // Mismas lecturas tras la ida y vuelta.
+    for img in doc.images() {
+        for m in img.measurements() {
+            assert_eq!(
+                back.evaluate(img.id(), m.id()).map(|r| r.to_string()),
+                doc.evaluate(img.id(), m.id()).map(|r| r.to_string())
+            );
+        }
+    }
+    // Determinista: volver a escribir da los mismos bytes.
+    assert_eq!(encode(&back), bytes);
+}
+
+#[test]
+fn empty_document_round_trips() {
+    let doc = Document::new();
+    assert_eq!(decode(&encode(&doc)).unwrap(), doc);
+}
+
+#[test]
+fn every_truncation_is_an_error() {
+    let bytes = encode(&full_document());
+    for len in 0..bytes.len() {
+        let r = decode(&bytes[..len]);
+        assert!(r.is_err(), "longitud {len} aceptada");
+    }
+    // Lector más corto de lo que dice el tamaño declarado.
+    assert!(matches!(
+        read(&bytes[..bytes.len() - 10], bytes.len() as u64),
+        Err(LumError::Truncated)
+    ));
+}
+
+#[test]
+fn every_bit_flip_is_detected() {
+    let bytes = encode(&full_document());
+    for i in 0..bytes.len() {
+        for bit in [0u8, 3, 7] {
+            let mut damaged = bytes.clone();
+            damaged[i] ^= 1 << bit;
+            assert!(decode(&damaged).is_err(), "byte {i} bit {bit} no detectado");
+        }
+    }
+}
+
+#[test]
+fn not_a_lum_file() {
+    assert!(matches!(
+        decode(b"\x89PNG\r\n\x1a\n...."),
+        Err(LumError::NotLum)
+    ));
+    assert!(matches!(decode(b"hola"), Err(LumError::NotLum)));
+    assert!(matches!(decode(&MAGIC[..5]), Err(LumError::Truncated)));
+    assert!(matches!(decode(&MAGIC), Err(LumError::Truncated)));
+}
+
+#[test]
+fn future_version_is_rejected() {
+    let bytes = with_trailer(header(FORMAT_VERSION + 1));
+    match decode(&bytes) {
+        Err(LumError::UnsupportedVersion { found, newest }) => {
+            assert_eq!(found, FORMAT_VERSION + 1);
+            assert_eq!(newest, FORMAT_VERSION);
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(matches!(
+        decode(&with_trailer(header(0))),
+        Err(LumError::Corrupt(_))
+    ));
+}
+
+#[test]
+fn absurd_declared_sizes_fail_without_allocating() {
+    // Nombre de 4 GiB (con relleno para superar la comprobación del
+    // recuento de imágenes y llegar al campo de longitud).
+    let mut v = header(1);
+    image_prefix(&mut v, u32::MAX);
+    v.extend_from_slice(&[0; 64]);
+    assert!(matches!(
+        decode(&with_trailer(v)),
+        Err(LumError::Corrupt(_))
+    ));
+
+    // Nombre que no cabe en lo que queda.
+    let mut v = header(1);
+    image_prefix(&mut v, 1000);
+    v.extend_from_slice(&[0; 64]);
+    assert!(matches!(decode(&with_trailer(v)), Err(LumError::Truncated)));
+
+    // Recuento de imágenes desorbitado y recuento que no cabe.
+    let mut v = header(1);
+    v.extend_from_slice(&u32::MAX.to_le_bytes());
+    assert!(matches!(
+        decode(&with_trailer(v)),
+        Err(LumError::Corrupt(_))
+    ));
+    let mut v = header(1);
+    v.extend_from_slice(&5000u32.to_le_bytes());
+    assert!(matches!(decode(&with_trailer(v)), Err(LumError::Truncated)));
+}
+
+/// Documento de una imagen con nombre «a», sin referencias ni unidades, con
+/// los registros de medida dados y bytes de imagen `[7, 7]`.
+fn one_image(measurements: &[u8], count: u32, image_len: u64) -> Vec<u8> {
+    let mut v = header(1);
+    image_prefix(&mut v, 1);
+    v.push(b'a');
+    v.extend_from_slice(&10u32.to_le_bytes());
+    v.extend_from_slice(&10u32.to_le_bytes());
+    v.push(0); // unidad: px
+    v.extend_from_slice(&0u32.to_le_bytes()); // referencias
+    v.extend_from_slice(&0u32.to_le_bytes()); // unidades
+    v.extend_from_slice(&count.to_le_bytes());
+    v.extend_from_slice(measurements);
+    v.extend_from_slice(&image_len.to_le_bytes());
+    v.extend_from_slice(&[7, 7]);
+    with_trailer(v)
+}
+
+fn measurement_record(tag: u8, declared_len: u32, payload: &[u8]) -> Vec<u8> {
+    let mut v = 2u64.to_le_bytes().to_vec();
+    v.extend_from_slice(&1u32.to_le_bytes());
+    v.push(b'm');
+    v.push(tag);
+    v.extend_from_slice(&declared_len.to_le_bytes());
+    v.extend_from_slice(payload);
+    v
+}
+
+fn points(pts: &[f64]) -> Vec<u8> {
+    pts.iter().flat_map(|x| x.to_le_bytes()).collect()
+}
+
+#[test]
+fn handcrafted_minimal_file_is_valid() {
+    let rec = measurement_record(0, 32, &points(&[0.0, 0.0, 3.0, 4.0]));
+    let doc = decode(&one_image(&rec, 1, 2)).unwrap();
+    let img = doc.image(ImageId::from_raw(1)).unwrap();
+    assert_eq!(img.bytes().as_slice(), &[7, 7]);
+    assert_eq!(img.measurements().len(), 1);
+}
+
+#[test]
+fn malformed_records_are_typed_errors() {
+    let good = points(&[0.0, 0.0, 3.0, 4.0]);
+
+    let unknown = measurement_record(200, 32, &good);
+    assert!(matches!(
+        decode(&one_image(&unknown, 1, 2)),
+        Err(LumError::UnsupportedFeature(_))
+    ));
+
+    let wrong_len = measurement_record(0, 40, &[good.clone(), vec![0; 8]].concat());
+    assert!(matches!(
+        decode(&one_image(&wrong_len, 1, 2)),
+        Err(LumError::Corrupt(_))
+    ));
+
+    let nan = measurement_record(0, 32, &points(&[f64::NAN, 0.0, 3.0, 4.0]));
+    assert!(matches!(
+        decode(&one_image(&nan, 1, 2)),
+        Err(LumError::Invalid(DomainError::InvalidPoint))
+    ));
+
+    let rec = measurement_record(0, 32, &good);
+    assert!(matches!(
+        decode(&one_image(&rec, 1, u64::MAX)),
+        Err(LumError::Truncated)
+    ));
+    assert!(matches!(
+        decode(&one_image(&rec, 1, 1)),
+        Err(LumError::Corrupt(_))
+    ));
+}
+
+#[test]
+fn trailing_garbage_is_rejected() {
+    let mut bytes = encode(&full_document());
+    let crc_at = bytes.len() - 4;
+    bytes.splice(crc_at..crc_at, [1, 2, 3]);
+    assert!(matches!(decode(&fix_crc(bytes)), Err(LumError::Corrupt(_))));
+}
+
+#[test]
+fn duplicated_ids_are_invalid() {
+    let rec = [
+        measurement_record(0, 32, &points(&[0.0, 0.0, 3.0, 4.0])),
+        measurement_record(0, 32, &points(&[0.0, 0.0, 3.0, 4.0])),
+    ]
+    .concat();
+    assert!(matches!(
+        decode(&one_image(&rec, 2, 2)),
+        Err(LumError::Invalid(DomainError::DuplicateId(2)))
+    ));
+}
+
+/// Carpeta temporal propia del test, borrada al terminar.
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("medidas-core-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        Self(dir)
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn atomic_save_and_load_through_the_editor() {
+    let dir = TempDir::new("guardar");
+    let path = dir.0.join("personaje.lum");
+    let doc = full_document();
+
+    save(&path, &doc).unwrap();
+    assert_eq!(load(&path).unwrap(), doc);
+
+    // Sobrescribir un archivo existente (camino de Windows incluido).
+    let mut ed = Editor::open(&LumStore, &path).unwrap();
+    let img = ed.document().images()[0].id();
+    ed.rename_image(img, "Renombrada").unwrap();
+    assert!(ed.is_modified());
+    ed.save(&LumStore).unwrap();
+    assert!(!ed.is_modified());
+
+    let reopened = Editor::open(&LumStore, &path).unwrap();
+    assert_eq!(reopened.document().image(img).unwrap().name(), "Renombrada");
+
+    // No quedan temporales.
+    let names: Vec<_> = fs::read_dir(&dir.0)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(names, vec![std::ffi::OsString::from("personaje.lum")]);
+}
+
+#[test]
+fn failed_save_keeps_previous_file() {
+    let dir = TempDir::new("fallo");
+    let path = dir.0.join("doc.lum");
+    save(&path, &Document::new()).unwrap();
+    // Guardar en una carpeta inexistente falla sin tocar nada.
+    let bad = dir.0.join("no-existe").join("doc.lum");
+    assert!(matches!(save(&bad, &full_document()), Err(LumError::Io(_))));
+    assert_eq!(load(&path).unwrap(), Document::new());
+    assert!(matches!(
+        load(&dir.0.join("nada.lum")),
+        Err(LumError::Io(_))
+    ));
+}
+
+// ------------------------------------------------------------------------
+// Tests añadidos por la verificación.
+
+use crate::domain::{CustomUnit, ImageBytes, ImageParts, ReferenceImage, UnitId, MAX_COORDINATE};
+
+fn image_with_units(n: usize) -> ReferenceImage {
+    let units = (0..n)
+        .map(|i| {
+            CustomUnit::new(
+                UnitId::from_raw(2 + i as u64),
+                "u".into(),
+                p(0.0, 0.0),
+                p(0.0, 1.0),
+            )
+            .unwrap()
+        })
+        .collect();
+    ReferenceImage::restore(ImageParts {
+        id: ImageId::from_raw(1),
+        name: "img".into(),
+        bytes: ImageBytes::new(vec![1]),
+        width: 1,
+        height: 1,
+        display_unit: Unit::Pixel,
+        references: Vec::new(),
+        custom_units: units,
+        measurements: Vec::new(),
+    })
+    .unwrap()
+}
+
+/// Lo que el escritor acepta, el lector debe poder abrirlo: si no, el
+/// usuario guarda sin error un archivo que luego no puede abrir.
+#[test]
+fn writer_and_reader_agree_on_count_limits() {
+    let n = 10_001; // MAX_UNITS + 1; el dominio no impone ese tope
+    let doc = Document::restore(n as u64 + 2, 1.0, vec![image_with_units(n)]).unwrap();
+    match write(Vec::new(), &doc) {
+        Err(LumError::TooLarge) => {}
+        Err(e) => panic!("error inesperado al escribir: {e}"),
+        Ok(bytes) => {
+            let back = decode(&bytes);
+            assert!(
+                back.is_ok(),
+                "se guardó sin error un documento que no se puede abrir: {:?}",
+                back.err()
+            );
+        }
+    }
+}
+
+/// Un documento abierto con el contador en su máximo admitido sigue
+/// pudiendo editarse; tras asignar un id debe poder guardarse y reabrirse.
+#[test]
+fn id_counter_near_limit_still_round_trips() {
+    let mut doc = Document::restore(u64::MAX / 2, 1.0, Vec::new()).unwrap();
+    assert_eq!(doc.alloc_id(), Err(DomainError::IdSpaceExhausted));
+    let bytes = encode(&doc);
+    let back = decode(&bytes);
+    assert!(
+        back.is_ok(),
+        "next_id {} guardado pero ilegible: {:?}",
+        doc.next_id(),
+        back.err()
+    );
+}
+
+/// Valores extremos pero válidos (coordenadas en el borde, -0,0, tolerancias
+/// pequeñísimas, error de marcado 0) sobreviven bit a bit.
+#[test]
+fn extreme_valid_values_round_trip_bit_exact() {
+    let mut ed = Editor::new();
+    ed.set_marking_error(0.0).unwrap();
+    let img = ed.add_image("x", vec![0u8; 3], u32::MAX, 1).unwrap();
+    let max = MAX_COORDINATE;
+    ed.add_reference(
+        img,
+        ReferenceSource::Preset {
+            key: "k".into(),
+            name: "ñ 名前".into(),
+        },
+        vec![p(-max, -0.0), p(max, max)],
+        RealLength::with_tolerance(1.0e12, 1.0e-300, LengthUnit::Foot).unwrap(),
+    )
+    .unwrap();
+    ed.add_measurement(
+        img,
+        Shape::from_points(ToolKind::Distance, vec![p(-0.0, 0.1), p(1.0e-300, max)]).unwrap(),
+    )
+    .unwrap();
+    let doc = ed.document().clone();
+    let back = decode(&encode(&doc)).unwrap();
+    assert_eq!(back, doc);
+    let pts = back.images()[0].references()[0].points();
+    assert!(pts[0].y.is_sign_negative(), "se perdió el signo de -0,0");
+    assert_eq!(back.marking_error_px(), 0.0);
+}
+
+/// Estados colgantes alcanzables editando se guardan y se reabren: unidad
+/// de visualización borrada, proporción cuya medida se borró y referencia
+/// transferida cuya imagen de origen se borró.
+#[test]
+fn dangling_states_round_trip() {
+    let mut ed = Editor::new();
+    let a = ed.add_image("a", vec![1u8], 100, 100).unwrap();
+    let b = ed.add_image("b", vec![2u8], 100, 100).unwrap();
+    ed.add_reference(
+        a,
+        ReferenceSource::CharacterHeight,
+        vec![p(0.0, 0.0), p(0.0, 50.0)],
+        RealLength::new(170.0, LengthUnit::Centimeter).unwrap(),
+    )
+    .unwrap();
+    let ma = ed
+        .add_measurement(
+            a,
+            Shape::from_points(ToolKind::Distance, vec![p(0.0, 0.0), p(0.0, 20.0)]).unwrap(),
+        )
+        .unwrap();
+    ed.transfer_scale(a, ma, b, vec![p(0.0, 0.0), p(10.0, 0.0)])
+        .unwrap();
+    let mb = ed
+        .add_measurement(
+            b,
+            Shape::from_points(ToolKind::Distance, vec![p(0.0, 0.0), p(5.0, 0.0)]).unwrap(),
+        )
+        .unwrap();
+    let mb2 = ed
+        .add_measurement(
+            b,
+            Shape::from_points(ToolKind::Distance, vec![p(0.0, 0.0), p(7.0, 0.0)]).unwrap(),
+        )
+        .unwrap();
+    let ratio = ed.add_measurement(b, Shape::ratio(mb, mb2)).unwrap();
+    let heads = ed
+        .add_custom_unit(b, "cabezas", p(0.0, 0.0), p(0.0, 3.0))
+        .unwrap();
+    ed.set_display_unit(b, Unit::Custom(heads)).unwrap();
+
+    ed.remove_custom_unit(b, heads).unwrap();
+    ed.remove_measurement(b, mb2).unwrap();
+    ed.remove_image(a).unwrap();
+
+    let doc = ed.document().clone();
+    let back = decode(&encode(&doc)).unwrap();
+    assert_eq!(back, doc);
+    assert_eq!(back.image(b).unwrap().display_unit(), Unit::Custom(heads));
+    assert_eq!(
+        back.evaluate(b, ratio),
+        Err(DomainError::MissingReference(mb2))
+    );
+    // La referencia transferida sigue calibrando aunque su origen no exista.
+    assert!(back.calibration(b).is_some());
+    let Ok(crate::domain::Reading::Length(q)) =
+        back.evaluate_in(b, mb, Unit::Length(LengthUnit::Centimeter))
+    else {
+        panic!("se esperaba una longitud");
+    };
+    assert_eq!(q.unit, Unit::Length(LengthUnit::Centimeter));
+    // La unidad de visualización colgante cae a píxeles.
+    let Ok(crate::domain::Reading::Length(q)) = back.evaluate(b, mb) else {
+        panic!("se esperaba una longitud");
+    };
+    assert_eq!(q.unit, Unit::Pixel);
+}
+
+/// Guardar sobre una ruta relativa sin carpeta (temporal en el directorio
+/// actual) y sobre una ruta sin nombre de archivo.
+#[test]
+fn save_rejects_paths_without_file_name() {
+    assert!(matches!(
+        save(std::path::Path::new("/"), &Document::new()),
+        Err(LumError::Io(_))
+    ));
+    assert!(matches!(
+        save(std::path::Path::new(".."), &Document::new()),
+        Err(LumError::Io(_))
+    ));
+}
+
+/// Recuento de puntos de polilínea por encima del máximo del dominio: error
+/// tipado, sin reservar 16 bytes × 4 G.
+#[test]
+fn oversized_polyline_count_is_rejected() {
+    let mut payload = u32::MAX.to_le_bytes().to_vec();
+    payload.extend_from_slice(&[0; 64]);
+    let rec = measurement_record(1, payload.len() as u32, &payload);
+    assert!(matches!(
+        decode(&one_image(&rec, 1, 2)),
+        Err(LumError::Corrupt(_))
+    ));
+    // Recuento admitido pero que no cabe en lo que queda.
+    let mut payload = 1000u32.to_le_bytes().to_vec();
+    payload.extend_from_slice(&[0; 64]);
+    let rec = measurement_record(1, payload.len() as u32, &payload);
+    assert!(matches!(
+        decode(&one_image(&rec, 1, 2)),
+        Err(LumError::Truncated)
+    ));
+}
+
+/// Longitud de registro que apunta más allá del final: error, no pánico.
+#[test]
+fn record_length_past_end_is_truncated() {
+    let rec = measurement_record(0, u32::MAX, &points(&[0.0, 0.0, 3.0, 4.0]));
+    assert!(matches!(
+        decode(&one_image(&rec, 1, 2)),
+        Err(LumError::Truncated)
+    ));
+}
+
+/// Mutaciones pseudoaleatorias de un archivo válido (con CRC corregido para
+/// llegar al analizador): nunca un pánico.
+#[test]
+fn random_mutations_with_fixed_crc_never_panic() {
+    let bytes = encode(&full_document());
+    let mut state = 0x2545_F491_4F6C_DD1Du64;
+    let mut next = || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    for _ in 0..3000 {
+        let mut damaged = bytes.clone();
+        for _ in 0..(1 + next() % 4) {
+            let i = 12 + (next() as usize) % (damaged.len() - 16);
+            damaged[i] = next() as u8;
+        }
+        let damaged = fix_crc(damaged);
+        let _ = decode(&damaged);
+    }
+}
+
+#[test]
+fn every_save_uses_a_distinct_temp_name() {
+    let path = Path::new("carpeta").join("doc.lum");
+    let a = temp_path(&path).unwrap();
+    let b = temp_path(&path).unwrap();
+    assert_ne!(a, b);
+    assert_eq!(a.parent(), path.parent());
+}
+
+#[cfg(unix)]
+#[test]
+fn saving_through_a_symlink_writes_the_real_file() {
+    let dir = TempDir::new("enlace");
+    let real = dir.0.join("real.lum");
+    let link = dir.0.join("enlace.lum");
+    save(&real, &Document::new()).unwrap();
+    std::os::unix::fs::symlink("real.lum", &link).unwrap();
+
+    let doc = full_document();
+    save(&link, &doc).unwrap();
+    assert!(fs::symlink_metadata(&link)
+        .unwrap()
+        .file_type()
+        .is_symlink());
+    assert_eq!(load(&real).unwrap(), doc);
+    let mut names: Vec<_> = fs::read_dir(&dir.0)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    names.sort();
+    assert_eq!(names, vec!["enlace.lum", "real.lum"]);
+}
