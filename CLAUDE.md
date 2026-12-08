@@ -20,6 +20,8 @@ Reglas de la UI que costaron fallos reales (ver también la cabecera de `ui.rs`)
 
 La app es de instancia única: si queda un proceso `medidas-lun` vivo dentro del contenedor (p. ej. tras un `timeout` que solo mató a `distrobox enter`), un segundo lanzamiento se reenvía a él y sale sin hacer nada. Mátalo antes con `distrobox enter rust -- pkill medidas-lun`.
 
+**Plan de trabajo en curso: `TAREAS.md`** (herramientas para medir personajes, una por pull request, con sus subtareas). Léelo al retomar el trabajo y marca las casillas en el mismo commit que el código que las cumple.
+
 Pendiente a futuro, ya previsto en el modelo y en el formato (`Calibration` y `ReferenceKind` son `#[non_exhaustive]`): corrección de perspectiva por homografía, puntos de fuga, escala por datos de cámara.
 
 ## Qué es
