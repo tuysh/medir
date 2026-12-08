@@ -357,7 +357,18 @@ pub fn show(ui: &Rc<Ui>, path: Vec<Point>, by_click: bool) {
             // `gui_calibration_popover_is_released`).
             ui.canvas.grab_focus();
             let p = p.clone();
-            glib::idle_add_local_once(move || p.unparent());
+            glib::idle_add_local_once(move || {
+                // Oculto pero aún realizado, el popover puede haber recibido
+                // el foco de puntero de la ventana (GTK entrega a su
+                // superficie un movimiento sintético que quedó pedido
+                // mientras tenía el puntero encima). Sin padre se queda sin
+                // superficie y, si algo lo mantiene vivo, la siguiente
+                // recolocación de la ventana la desreferencia (SIGSEGV en
+                // `gtk_window_native_layout`, GTK 4.14). Desactivarlo obliga
+                // a GTK a reelegir ese foco en la ventana antes de soltarlo.
+                p.set_sensitive(false);
+                p.unparent();
+            });
         }
     ));
     if by_click {
