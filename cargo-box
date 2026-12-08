@@ -1,4 +1,7 @@
 #!/bin/sh
-# Ejecuta cargo (toolchain de rustup) dentro del distrobox `rust`.
-# El `cargo` a secas del contenedor es el de apt (1.75), demasiado antiguo.
+# Ejecuta el cargo de rustup del distrobox `rust`, tanto desde el anfitrión
+# como desde dentro del contenedor.
+if [ -e /run/.containerenv ]; then
+    exec "$HOME/.cargo/bin/cargo" "$@"
+fi
 exec distrobox enter rust -- "$HOME/.boxes/rust/.cargo/bin/cargo" "$@"

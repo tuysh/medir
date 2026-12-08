@@ -38,7 +38,7 @@ Toolkit: **GTK 4** (`gtk4-rs`), elegido por el dueño para cubrir Linux y Window
 
 Todo se compila, prueba e instala **dentro del distrobox `rust`** (Ubuntu 24.04). No instales toolchains ni librerías en el host. Las dependencias de sistema se instalan ahí con `sudo apt-get` (sudo sin contraseña).
 
-Usa siempre el script `./cargo-box` (desde la raíz): ejecuta el cargo de rustup dentro del contenedor. **No uses `distrobox enter rust -- cargo`**: ese es el cargo 1.75 de apt, demasiado antiguo.
+Usa siempre el script `./cargo-box` (desde la raíz): ejecuta el cargo de rustup del contenedor, y funciona igual lanzado desde el anfitrión que desde dentro del contenedor. `distrobox enter rust -- cargo` a secas no encuentra cargo (el de rustup solo está en el PATH de las shells de inicio de sesión; el cargo 1.75 de apt se desinstaló).
 
 ```bash
 ./cargo-box build
