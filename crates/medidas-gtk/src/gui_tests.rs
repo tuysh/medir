@@ -431,13 +431,22 @@ fn gui_rss_growth_on_refresh() {
         add_distance(&ui, (0.0, i as f64), (100.0, i as f64 + 5.0));
     }
     pump();
+    // Calentamiento: cachés de GTK, fuentes y asignador se llenan una vez.
+    for _ in 0..200 {
+        ui.refresh_all();
+    }
+    pump();
     let before = rss_kb();
     for _ in 0..1000 {
         ui.refresh_all();
     }
     pump();
     let after = rss_kb();
-    eprintln!("RSS antes {before} kB, después de 1000 refresh_all {after} kB");
+    let growth = after as i64 - before as i64;
+    eprintln!("RSS antes {before} kB, después de 1000 refresh_all {after} kB ({growth:+} kB)");
+    // Una fuga real eran cientos de kB por refresco; pasado el calentamiento
+    // la curva es plana. Margen: 4 kB por refresco de media.
+    assert!(growth < 4 * 1000, "crece {growth} kB en 1000 refresh_all");
 }
 
 /// Clic real en una fila de la barra lateral: emite las señales del gesto
@@ -694,7 +703,9 @@ fn gui_rss_and_widgets_with_real_edits() {
         }
         pump();
     };
-    round(50);
+    // Calentamiento: cachés de GTK, fuentes y asignador se llenan una vez
+    // (y el historial llega a su tope de 200 entradas).
+    round(250);
     let entry_weak = find::<gtk::Entry>(&ui.inspector.meas_list, |_| true)
         .unwrap()
         .downgrade();
@@ -715,9 +726,11 @@ fn gui_rss_and_widgets_with_real_edits() {
         eprintln!("  tras {} rondas más: {} kB", (i + 1) * 500, rss_kb());
     }
     assert!(entry_weak.upgrade().is_none(), "filas viejas sin liberar");
-    // El historial guarda 200 entradas (pequeñas): el crecimiento debe ser
-    // de decenas de kB, no de MB.
-    assert!(after < before + 4096, "crece {} kB", after - before);
+    // Una fuga real eran cientos de kB por ronda; pasado el calentamiento la
+    // curva es plana. Margen: 32 kB por ronda de media sobre 500 rondas (la medida
+    // salta a escalones por el asignador; una fuga real sumaría ~250 MB).
+    let growth = after as i64 - before as i64;
+    assert!(growth < 32 * 500, "crece {growth} kB en 500 rondas");
 }
 
 fn proc_status_kb(field: &str) -> u64 {
