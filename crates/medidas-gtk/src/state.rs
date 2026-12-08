@@ -28,7 +28,6 @@ impl Tool {
         Tool::Measure(ToolKind::Height),
         Tool::Measure(ToolKind::Width),
         Tool::Measure(ToolKind::Rectangle),
-        // TODO(regla de cabezas, UI): posición provisional en la paleta.
         Tool::Measure(ToolKind::HeadRuler),
         Tool::Measure(ToolKind::Ratio),
     ];
@@ -52,7 +51,7 @@ impl Tool {
             Tool::Measure(ToolKind::Height) => 'h',
             Tool::Measure(ToolKind::Width) => 'w',
             Tool::Measure(ToolKind::Rectangle) => 'r',
-            Tool::Measure(ToolKind::HeadRuler) => 'k', // TODO(regla de cabezas, UI)
+            Tool::Measure(ToolKind::HeadRuler) => 'k',
             Tool::Measure(ToolKind::Ratio) => 'o',
         }
     }

@@ -252,6 +252,32 @@ mod tests {
     }
 
     #[test]
+    fn head_ruler_axis_and_marks_are_selectable_but_not_the_guide() {
+        let (mut ed, img) = setup();
+        // Mentón desplazado 40 px del eje: guía horizontal a y = 150.
+        let m = add(
+            &mut ed,
+            img,
+            ToolKind::HeadRuler,
+            &[(100.0, 100.0), (140.0, 150.0), (100.0, 500.0)],
+        );
+        let image = ed.document().image(img).unwrap();
+        let view = View::default();
+        // Eje.
+        assert_eq!(
+            pick(image, &view, (100.0, 300.0), None),
+            Some(Target::Body(Owner::Measurement(m)))
+        );
+        // Marca de la primera cabeza (y = 150, semilongitud 12,5), fuera del eje.
+        assert_eq!(
+            pick(image, &view, (108.0, 150.0), None),
+            Some(Target::Body(Owner::Measurement(m)))
+        );
+        // Guía: entre la marca y el mentón.
+        assert_eq!(pick(image, &view, (125.0, 150.0), None), None);
+    }
+
+    #[test]
     fn ratio_has_no_geometry() {
         let (mut ed, img) = setup();
         let a = add(

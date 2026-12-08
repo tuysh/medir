@@ -10,7 +10,7 @@ use std::rc::Rc;
 
 use gtk::glib;
 use gtk::prelude::*;
-use medidas_core::{Canon, MeasurementId, ReferenceId, Unit};
+use medidas_core::{Canon, MeasurementId, ReferenceId, Shape, Unit};
 
 use crate::hit::Owner;
 use crate::icons::{icon_button, Icon};
@@ -628,26 +628,36 @@ impl Ui {
     fn update_selected_panel(self: &Rc<Self>, rebuild: bool) {
         let insp = &self.inspector;
         let sel_box = &insp.sel_box;
+        // (id, nombre, ¿admite definir unidad?, ¿es regla de cabezas?)
         let selected = {
             let st = self.state.borrow();
             match (st.selection, st.active_image()) {
-                (Some(Owner::Measurement(id)), Some(img)) => img
-                    .measurement(id)
-                    .filter(|m| is_length(m.shape()))
-                    .map(|m| (id, m.name().to_owned(), unit_segment(m.shape()).is_some())),
+                (Some(Owner::Measurement(id)), Some(img)) => {
+                    img.measurement(id).and_then(|m| match m.shape() {
+                        Shape::HeadRuler(_) => Some((id, m.name().to_owned(), false, true)),
+                        s if is_length(s) => {
+                            Some((id, m.name().to_owned(), unit_segment(s).is_some(), false))
+                        }
+                        _ => None,
+                    })
+                }
                 _ => None,
             }
         };
-        let key = selected.as_ref().map(|(id, _, seg)| (*id, *seg));
+        let key = selected.as_ref().map(|(id, _, seg, _)| (*id, *seg));
         if !rebuild && key == insp.sel_key.get() {
-            if let (Some((id, name, _)), Some(title)) = (
+            if let (Some((id, name, _, head_ruler)), Some(title)) = (
                 &selected,
                 sel_box.first_child().and_downcast::<gtk::Label>(),
             ) {
                 set_text_if_changed(&title, &format!("«{name}»"));
-                // El resultado de «Estimar» sigue a la medida (edición,
-                // calibración, unidad, deshacer…).
-                if let Some((canon_drop, result)) = estimate_widgets(sel_box) {
+                if *head_ruler {
+                    if let Some(label) = sel_box.last_child().and_downcast::<gtk::Label>() {
+                        self.update_canon_label(*id, &label);
+                    }
+                } else if let Some((canon_drop, result)) = estimate_widgets(sel_box) {
+                    // El resultado de «Estimar» sigue a la medida (edición,
+                    // calibración, unidad, deshacer…).
                     if !result.text().is_empty() {
                         let text = self.estimate_text(*id, canon_drop.selected());
                         set_text_if_changed(&result, &text);
@@ -660,10 +670,20 @@ impl Ui {
         while let Some(child) = sel_box.first_child() {
             sel_box.remove(&child);
         }
-        let Some((id, name, segment)) = selected else {
+        let Some((id, name, segment, head_ruler)) = selected else {
             return;
         };
         sel_box.append(&heading(&format!("«{name}»")));
+
+        if head_ruler {
+            let label = gtk::Label::new(None);
+            label.set_wrap(true);
+            label.set_xalign(0.0);
+            label.set_selectable(true);
+            sel_box.append(&label);
+            self.update_canon_label(id, &label);
+            return;
+        }
 
         if segment {
             let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
@@ -725,6 +745,35 @@ impl Ui {
                 }
             }
         ));
+    }
+
+    /// Pone al día la línea «Canon más parecido» de una regla de cabezas
+    /// (vacía y oculta si la regla es degenerada).
+    fn update_canon_label(&self, id: MeasurementId, label: &gtk::Label) {
+        let text = {
+            let st = self.state.borrow();
+            st.active_image()
+                .and_then(|i| i.measurement(id))
+                .and_then(|m| match m.shape() {
+                    Shape::HeadRuler(r) => r.heads().ok(),
+                    _ => None,
+                })
+                .map(|heads| {
+                    let canon = Canon::nearest(heads);
+                    let n = canon.heads().map_or(heads, |e| e.value);
+                    format!(
+                        "Canon más parecido: {} (≈ {} cabezas)",
+                        canon.name(),
+                        format!("{n:.2}")
+                            .trim_end_matches('0')
+                            .trim_end_matches('.')
+                            .replace('.', ",")
+                    )
+                })
+                .unwrap_or_default()
+        };
+        set_text_if_changed(label, &text);
+        label.set_visible(!text.is_empty());
     }
 
     /// Texto del resultado de «Estimar» para la medida `id` con el canon de

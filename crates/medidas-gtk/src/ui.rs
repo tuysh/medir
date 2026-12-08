@@ -578,6 +578,11 @@ fn hint_for(st: &State) -> String {
                 "Proporción: elige la segunda medida".to_owned()
             }
         }
+        Tool::Measure(ToolKind::HeadRuler) => match st.pending.len() {
+            0 => "Regla de cabezas: marca la coronilla".to_owned(),
+            1 => "Regla de cabezas: marca el mentón".to_owned(),
+            _ => "Regla de cabezas: marca la planta de los pies".to_owned(),
+        },
         Tool::Measure(kind) => {
             let n = st.pending.len();
             if kind == ToolKind::Polyline {

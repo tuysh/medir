@@ -68,15 +68,15 @@ estatura y el canon al que más se parece.
 
 **Interfaz (`medidas-gtk`)**
 
-- [ ] Herramienta en la paleta: icono dibujado en `icons.rs`, atajo `K`,
+- [x] Herramienta en la paleta: icono dibujado en `icons.rs`, atajo `K`,
       textos de ayuda por punto (coronilla, mentón, suelo).
-- [ ] Trazos en `shapes.rs`: eje, marca de cada cabeza, guía del mentón;
+- [x] Trazos en `shapes.rs`: eje, marca de cada cabeza, guía del mentón;
       ancla de la etiqueta. Con tests.
-- [ ] Pintado y tiradores: se selecciona y se arrastran sus tres puntos
+- [x] Pintado y tiradores: se selecciona y se arrastran sus tres puntos
       (`hit.rs`, `paint.rs`).
-- [ ] Inspector: fila con el resultado y, al seleccionarla, el canon más
+- [x] Inspector: fila con el resultado y, al seleccionarla, el canon más
       parecido.
-- [ ] Test de interfaz: tres clics crean la regla; deshacer la quita.
+- [x] Test de interfaz: tres clics crean la regla; deshacer la quita.
 
 **Cierre**
 
