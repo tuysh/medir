@@ -1101,3 +1101,42 @@ fn gui_calibration_popover_gets_autohide_after_double_click_time() {
     assert!(ui.state.borrow().pending.is_empty());
     assert!(!ui.state.borrow().calibration_open);
 }
+
+/// Elegir otro tipo en el popover de calibración (aparece un campo más y el
+/// popover crece), o provocar el mensaje de error, no lo cierra ni cancela
+/// el trazo. Antes el lienzo no volvía a presentar el popover al cambiar su
+/// tamaño y GTK lo cerraba porque el contenido ya no cabía: solo se podía
+/// calibrar con «Altura del personaje».
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
+fn gui_calibration_popover_survives_growing() {
+    let (_app, ui, dir) = setup();
+    ui.import_paths(vec![png(&dir, "a.png", 300, 300)]);
+    pump();
+    ui.set_tool(Tool::Calibrate);
+    ui.canvas_click(100.0, 100.0, 0);
+    ui.canvas_click(100.0, 200.0, 2000);
+    pump();
+    let popover = find::<gtk::Popover>(&ui.canvas, |_| true).unwrap();
+    assert!(popover.is_visible());
+    // El primer desplegable del formulario es el del tipo.
+    let kind = find::<gtk::DropDown>(&popover, |_| true).unwrap();
+    let check = |what: &str| {
+        pump();
+        assert!(popover.is_visible(), "{what}: el popover se cerró");
+        assert_eq!(
+            ui.state.borrow().pending.len(),
+            2,
+            "{what}: se canceló el trazo"
+        );
+    };
+    for k in [1, 2, 3, 0] {
+        kind.set_selected(k);
+        check(&format!("tipo {k}"));
+    }
+    // Aceptar sin longitud muestra el error (otra fila más).
+    button(&popover, "Aceptar").emit_clicked();
+    check("mensaje de error");
+    popover.popdown();
+    pump();
+}
