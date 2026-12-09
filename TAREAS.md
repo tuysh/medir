@@ -23,7 +23,7 @@ sesiones y para ver de un vistazo qué falta.
 | 2 | Ficha guiada del personaje | Hecha | #4 |
 | 3 | Altura con y sin extras | Hecha | #6 |
 | 4 | Contorno estimado (busto, cintura, cadera) | Hecha | #8 |
-| 5 | Comparativa entre personajes | En curso | — |
+| 5 | Comparativa entre personajes | En curso | #11 |
 | 6 | Líneas guía y niveles | Pendiente | — |
 | 7 | Círculo/elipse y división de segmentos | Pendiente | — |
 | 8 | Exportar la ficha | Pendiente | — |
