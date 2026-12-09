@@ -24,8 +24,8 @@ sesiones y para ver de un vistazo qué falta.
 | 4 | Contorno estimado (busto, cintura, cadera) | Hecha | #8 |
 | 5 | Comparativa entre personajes | Hecha | #11 |
 | 6 | Líneas guía y niveles | Hecha | #12 |
-| 7 | Círculo/elipse y división de segmentos | Hecha | — |
-| 8 | Exportar la ficha | Pendiente | — |
+| 7 | Círculo/elipse y división de segmentos | Hecha | #13 |
+| 8 | Exportar la ficha | Hecha | #14 |
 
 Fuera de esta lista, ya previsto en `AGENTS.md`: corrección de perspectiva
 (homografía, puntos de fuga, datos de cámara).
@@ -445,10 +445,11 @@ hombros) y línea de suelo.
 
 ## 8. Exportar la ficha
 
-- [ ] Diseño: formatos (CSV, texto, imagen anotada) y qué incluye.
-- [ ] Núcleo: tabla de medidas de una imagen en texto, sin E/S.
-- [ ] Adaptador: escritura del archivo (puerto si hace falta).
-- [ ] Interfaz: acción «Exportar…» y copia al portapapeles.
-- [ ] Imagen anotada sin duplicar la imagen en memoria.
-- [ ] Tests.
-- [ ] Verificación, `AGENTS.md`, pull request.
+- [x] CSV con columnas separadas de valor, margen y unidad, y texto legible.
+      Ambos incluyen las filas detalladas de la ficha de la imagen activa.
+- [x] Generación de la tabla en el núcleo y escritura atómica en archivos.
+- [x] Menú de exportación y copia de la ficha al portapapeles.
+- [x] SVG anotado con la imagen PNG incrustada por fragmentos desde la
+      superficie Cairo activa. Conserva los trazos y guías.
+- [x] Pruebas de la tabla, de la copia y del PNG incrustado.
+- [x] Instrucciones de `AGENTS.md` actualizadas.

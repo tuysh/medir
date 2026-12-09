@@ -14,6 +14,7 @@ mod image;
 mod lineup;
 mod measurement;
 pub mod presets;
+mod report;
 mod tools;
 mod units;
 

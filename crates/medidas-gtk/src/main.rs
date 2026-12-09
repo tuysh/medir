@@ -18,6 +18,7 @@ mod compare;
 mod dialogs;
 mod division;
 mod dropdown;
+mod export;
 #[cfg(test)]
 mod gui_tests;
 mod guides;

@@ -104,10 +104,16 @@ pub fn build(app: &gtk::Application) -> Rc<Ui> {
     save.set_action_name(Some("win.save"));
     let menu = gio::Menu::new();
     menu.append(Some("Guardar como…"), Some("win.save-as"));
+    let export = gio::Menu::new();
+    export.append(Some("Tabla CSV…"), Some("win.export-csv"));
+    export.append(Some("Ficha en texto…"), Some("win.export-text"));
+    export.append(Some("Imagen anotada SVG…"), Some("win.export-svg"));
+    export.append(Some("Copiar ficha"), Some("win.copy-report"));
+    menu.append_submenu(Some("Exportar ficha"), &export);
     let more = gtk::MenuButton::new();
     more.set_child(Some(&icon(Icon::Menu)));
     more.set_menu_model(Some(&menu));
-    more.set_tooltip_text(Some("Más opciones de guardado"));
+    more.set_tooltip_text(Some("Más acciones"));
     let save_group = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     save_group.add_css_class("linked");
     save_group.append(&save);
@@ -405,6 +411,10 @@ fn connect(
     a("open", Ui::open_dialog);
     a("save", Ui::save);
     a("save-as", Ui::save_as);
+    a("export-csv", Ui::export_csv);
+    a("export-text", Ui::export_text);
+    a("export-svg", Ui::export_svg);
+    a("copy-report", Ui::copy_report);
     a("import", Ui::import_dialog);
     // Con el foco en un campo de texto, Ctrl+Z/Ctrl+Mayús+Z son del campo.
     a("undo", |u| {
