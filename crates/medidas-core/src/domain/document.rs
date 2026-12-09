@@ -1,9 +1,9 @@
 use super::calibration::{DEFAULT_MARKING_ERROR_PX, MAX_MARKING_ERROR_PX};
 use super::presets::stature_from_head;
-use super::tools::{Ratio, RawReading, Shape, ToolKind};
+use super::tools::{Ratio, RawReading, ToolKind};
 use super::{
     Calibration, Canon, Dimension, DomainError, Estimate, LengthUnit, Measurement, Quantity,
-    Reading, RealLength, ReferenceImage, Unit,
+    Reading, RealLength, ReferenceImage, SheetReading, Unit,
 };
 
 macro_rules! id_type {
@@ -190,12 +190,17 @@ impl Document {
                 stature: img.quantity(stature, Dimension::Length, unit, e),
                 head: img.quantity(head, Dimension::Length, unit, e),
             },
+            // Misma imagen: las proporciones no llevan la escala.
+            RawReading::Sheet(raw) => Reading::Sheet(SheetReading::from_estimates(&raw, |est| {
+                img.quantity(est, Dimension::Length, unit, e)
+            })),
             RawReading::Ratio(r) => Reading::Ratio(r),
         })
     }
 
     /// Longitud de una medida de tipo longitud (distancia, polilínea,
-    /// altura/anchura o estatura de una regla de cabezas) en `unit`.
+    /// altura/anchura o estatura de una regla de cabezas o una ficha) en
+    /// `unit`.
     pub fn length_in(
         &self,
         image: ImageId,
@@ -238,8 +243,8 @@ impl Document {
     }
 
     /// Alto de cabeza que aporta la medida `id` en `unit`: una regla de
-    /// cabezas da su cabeza (error si es degenerada); cualquier otra
-    /// longitud, su longitud.
+    /// cabezas o una ficha da su cabeza (error si es degenerada o, en la
+    /// ficha, si falta el mentón); cualquier otra longitud, su longitud.
     fn head_length_in(
         &self,
         image: ImageId,
@@ -250,16 +255,16 @@ impl Document {
         let m = img
             .measurement(id)
             .ok_or(DomainError::UnknownMeasurement(id))?;
-        if let Shape::HeadRuler(r) = m.shape() {
-            let [_, head, _] = r.estimates(self.marking_error_px)?;
-            return Ok(img.quantity(head, Dimension::Length, unit, self.marking_error_px));
+        let e = self.marking_error_px;
+        match m.shape().head_estimates(e) {
+            Some(estimates) => Ok(img.quantity(estimates?[1], Dimension::Length, unit, e)),
+            None => self.length_in(image, id, unit),
         }
-        self.length_in(image, id, unit)
     }
 
     /// Estatura estimada a partir de una medida del alto de cabeza y un
     /// canon, en la unidad de visualización de la imagen. Una regla de
-    /// cabezas aporta su alto de cabeza, no su estatura.
+    /// cabezas o una ficha aporta su alto de cabeza, no su estatura.
     pub fn estimate_stature(
         &self,
         image: ImageId,
@@ -278,8 +283,9 @@ impl Document {
 
     /// Cuántas cabezas mide un personaje: medida de estatura / medida de
     /// cabeza (pueden estar en imágenes distintas si ambas están calibradas).
-    /// Una regla de cabezas aporta su estatura como `stature` y su alto de
-    /// cabeza como `head`; la misma regla en ambos da sus propias cabezas.
+    /// Una regla de cabezas o una ficha aporta su estatura como `stature` y
+    /// su alto de cabeza como `head`; la misma en ambos da sus propias
+    /// cabezas.
     pub fn height_in_heads(
         &self,
         stature: MeasurementId,

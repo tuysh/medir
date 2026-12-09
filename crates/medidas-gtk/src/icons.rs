@@ -236,6 +236,15 @@ fn draw(cr: &cairo::Context, tool: Tool, w: f64, h: f64, c: &gdk::RGBA) {
                 line(&[(7.0, y), (13.0, y)]);
             }
         }
+        Tool::Measure(ToolKind::Sheet) => {
+            // Figura de palo: cabeza, tronco, brazos y piernas.
+            cr.new_sub_path();
+            cr.arc(10.0, 3.6, 2.0, 0.0, 2.0 * PI);
+            let _ = cr.stroke();
+            line(&[(10.0, 5.6), (10.0, 11.0)]);
+            line(&[(4.0, 9.0), (6.5, 6.5), (13.5, 6.5), (16.0, 9.0)]);
+            line(&[(6.5, 17.5), (10.0, 11.0), (13.5, 17.5)]);
+        }
         Tool::Measure(ToolKind::Ratio) => {
             dot(10.0, 4.5);
             line(&[(3.5, 10.0), (16.5, 10.0)]);

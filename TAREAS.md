@@ -19,8 +19,8 @@ sesiones y para ver de un vistazo qué falta.
 
 | # | Función | Estado | PR |
 |---|---------|--------|----|
-| 1 | Regla de cabezas | En revisión | #3 |
-| 2 | Ficha guiada del personaje | Pendiente | — |
+| 1 | Regla de cabezas | Hecha | #3 |
+| 2 | Ficha guiada del personaje | En revisión | #4 |
 | 3 | Altura con y sin extras | Pendiente | — |
 | 4 | Contorno estimado (busto, cintura, cadera) | Pendiente | — |
 | 5 | Comparativa entre personajes | Pendiente | — |
@@ -94,24 +94,64 @@ estatura y el canon al que más se parece.
 
 ## 2. Ficha guiada del personaje
 
-La app pide los puntos en orden (coronilla, mentón, hombros, cintura, cadera,
-entrepierna, rodilla, suelo) y saca de una vez altura, ancho de hombros,
-largo de torso, pierna y brazo, y sus proporciones.
+La app pide los puntos del cuerpo uno a uno, por su nombre, y saca de una
+vez la ficha: estatura, cabezas, ancho de hombros, torso, brazo, pierna y
+sus proporciones.
 
-- [ ] Diseño: ¿una sola forma «ficha» con puntos con nombre o un asistente
-      que crea medidas normales agrupadas? Decidir antes de codificar.
-- [ ] Núcleo: lista de puntos de referencia con nombre, medidas derivadas y
-      proporciones (pierna/estatura, hombros/cabeza…), con margen.
-- [ ] Núcleo: puntos opcionales (se puede saltar uno y la ficha da lo que
-      pueda).
-- [ ] Núcleo: un solo paso de deshacer para toda la ficha (`Editor::group`).
-- [ ] `.lum`: registro nuevo y subida de versión, con tests.
-- [ ] Interfaz: modo guiado con el nombre del punto que toca, saltar y
-      retroceder.
-- [ ] Interfaz: esqueleto dibujado sobre el personaje y tiradores.
-- [ ] Interfaz: tabla de la ficha en el inspector.
-- [ ] Tests de núcleo y de interfaz.
-- [ ] Verificación, `CLAUDE.md`, pull request.
+**Diseño**
+
+- Una sola medida: `ToolKind::Sheet` / `Shape::Sheet`, módulo
+  `domain/tools/sheet.rs`. Se guarda, se deshace y se arrastra como una sola
+  cosa.
+- Puntos con nombre (`Landmark`), en el orden en que se piden: coronilla y
+  suelo (obligatorios: definen el eje y la estatura); después, opcionales,
+  mentón, un hombro, el otro hombro, codo y muñeca de ese brazo, cintura,
+  entrepierna y rodilla. Cualquier opcional se puede saltar y la ficha da lo
+  que pueda.
+- Las alturas (mentón, hombros, cintura, entrepierna, rodilla) se miden
+  proyectadas sobre el eje coronilla→suelo; el brazo es el camino
+  hombro→codo→muñeca; el ancho de hombros es la distancia entre hombros.
+- Cuenta como longitud por su estatura, igual que la regla de cabezas.
+- Registro `.lum` nuevo ⇒ versión de formato 3.
+
+**Núcleo (`medidas-core`)**
+
+- [x] `Landmark` (nombre para mostrar, orden de la guía, cuáles son
+      obligatorios) y `Sheet` con puntos opcionales; `points`/`set_point`.
+- [x] Medidas derivadas con margen: estatura, cabeza, cabezas, ancho de
+      hombros, altura de hombros, torso, brazo, pierna, muslo y pantorrilla.
+- [x] Proporciones: pierna/estatura, brazo/estatura, hombros en cabezas.
+- [x] `ToolInput` para herramientas guiadas y constructor de la ficha.
+- [x] `RawReading`/`Reading` de la ficha y su texto resumido
+      (`172 cm ± 3 · 7,2 cabezas ± 0,2`).
+- [x] `.lum` versión 3: registro de la ficha (máscara de puntos + puntos);
+      v1 y v2 se siguen abriendo; sin ficha se escribe la versión mínima.
+- [x] Tests: geometría, puntos saltados, errores, deshacer/rehacer por
+      `Editor`, ida y vuelta `.lum`, registros dañados.
+
+**Interfaz (`medidas-gtk`)**
+
+- [x] Herramienta en la paleta: icono, atajo `F`.
+- [x] Modo guiado: el texto de ayuda nombra el punto que toca; botones y
+      teclas para saltar, retroceder y terminar.
+- [x] Trazos en `shapes.rs`: eje, marcas de nivel, línea de hombros, brazo;
+      con tests.
+- [x] Vista previa del esqueleto mientras se marcan los puntos.
+- [x] Tiradores: se selecciona y se arrastra cada punto.
+- [x] Inspector: tabla de la ficha al seleccionarla, actualizada en sitio al
+      arrastrar.
+- [x] Tests de interfaz: flujo completo, saltar puntos, retroceder, deshacer.
+- [x] La barra del modo guiado no se monta sobre los controles de zoom y el
+      panel derecho no cambia de ancho al seleccionar una ficha o una regla.
+- [x] El texto de ayuda y el espacio junto a los botones dejan pasar los
+      clics al lienzo; un clic repetido en el mismo sitio no marca otro punto.
+
+**Cierre**
+
+- [x] Verificación independiente (verificador): apta; sus observaciones
+      están aplicadas.
+- [x] `CLAUDE.md` al día (herramientas, versión del formato).
+- [x] Pull request abierto.
 
 ## 3. Altura con y sin extras
 

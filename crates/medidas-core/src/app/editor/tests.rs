@@ -3,7 +3,9 @@ use std::collections::HashMap;
 
 use super::*;
 use crate::domain::presets::find_preset;
-use crate::domain::{Calibration, Estimate, LengthUnit, Reading, ToolKind};
+use crate::domain::{
+    Calibration, Estimate, Landmark, LengthUnit, Reading, SheetReading, SheetValue, ToolKind,
+};
 
 /// Almacén en memoria para probar abrir/guardar sin E/S.
 #[derive(Default)]
@@ -658,6 +660,280 @@ fn head_ruler_margins_in_calibrated_units() {
     assert!(heads.margin > 0.0);
 }
 
+fn sheet_points() -> Vec<(Landmark, Point)> {
+    use Landmark::*;
+    vec![
+        (Crown, p(100.0, 0.0)),
+        (Ground, p(100.0, 800.0)),
+        (Chin, p(100.0, 100.0)),
+        (ShoulderA, p(60.0, 150.0)),
+        (ShoulderB, p(140.0, 150.0)),
+        (Elbow, p(140.0, 300.0)),
+        (Wrist, p(140.0, 420.0)),
+        (Waist, p(100.0, 320.0)),
+        (Crotch, p(100.0, 400.0)),
+        (Knee, p(110.0, 600.0)),
+    ]
+}
+
+fn sheet_reading<'a>(ed: &'a Editor, img: ImageId, m: MeasurementId) -> SheetReading<'a> {
+    match ed.document().evaluate(img, m).unwrap() {
+        Reading::Sheet(s) => s,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn sheet_through_the_editor() {
+    let (mut ed, img) = editor_with_image();
+    ed.set_marking_error(0.0).unwrap();
+    // 2 px = 1 cm.
+    ed.add_reference(
+        img,
+        ReferenceSource::CharacterHeight,
+        vec![p(500.0, 0.0), p(500.0, 400.0)],
+        cm(200.0),
+    )
+    .unwrap();
+    ed.set_display_unit(img, Unit::Length(LengthUnit::Centimeter))
+        .unwrap();
+    let sheet = ed
+        .add_measurement(img, Shape::sheet(&sheet_points()).unwrap())
+        .unwrap();
+    let m = ed
+        .document()
+        .image(img)
+        .unwrap()
+        .measurement(sheet)
+        .unwrap();
+    assert_eq!(m.name(), "Ficha 1");
+    assert_eq!(m.shape().kind(), ToolKind::Sheet);
+
+    let r = sheet_reading(&ed, img, sheet);
+    assert_eq!(r.stature.symbol, "cm");
+    assert!((r.stature.value - 400.0).abs() < 1e-9);
+    assert!((r.head.unwrap().value - 50.0).abs() < 1e-9);
+    assert_eq!(r.heads, Some(Estimate::exact(8.0)));
+    assert!((r.leg.unwrap().value - 200.0).abs() < 1e-9);
+    assert!((r.shin.unwrap().value - 100.0).abs() < 1e-9);
+    // Las proporciones no llevan la escala.
+    assert_eq!(r.leg_ratio, Some(Estimate::exact(0.5)));
+    assert!((r.shoulders_in_heads.unwrap().value - 0.8).abs() < 1e-12);
+    assert_eq!(
+        ed.document().evaluate(img, sheet).unwrap().to_string(),
+        "400,0 cm · 8,00 cabezas"
+    );
+
+    // Filas para la tabla: siempre las mismas, en orden.
+    let rows = r.rows();
+    assert_eq!(rows.len(), SheetReading::ROWS);
+    assert_eq!(rows[0].0, "Estatura");
+    assert_eq!(rows[0].1.unwrap().to_string(), "400,0 cm");
+    assert!(rows
+        .iter()
+        .all(|(label, v)| !label.is_empty() && v.is_some()));
+    let labels: Vec<&str> = rows.iter().map(|(l, _)| *l).collect();
+    let mut unique = labels.clone();
+    unique.sort_unstable();
+    unique.dedup();
+    assert_eq!(unique.len(), labels.len());
+
+    // Mover la rodilla (un arrastre = un paso), deshacer y rehacer.
+    let knee = match m.shape() {
+        Shape::Sheet(s) => s.index_of(Landmark::Knee).unwrap(),
+        _ => unreachable!(),
+    };
+    ed.move_point(img, sheet, knee, p(100.0, 650.0)).unwrap();
+    ed.move_point(img, sheet, knee, p(100.0, 700.0)).unwrap();
+    ed.finish_gesture();
+    assert!((sheet_reading(&ed, img, sheet).shin.unwrap().value - 50.0).abs() < 1e-9);
+    // Un arrastre por una posición mala no falla: ese valor sale vacío.
+    ed.move_point(img, sheet, knee, p(100.0, 900.0)).unwrap();
+    ed.finish_gesture();
+    let r = sheet_reading(&ed, img, sheet);
+    assert_eq!((r.shin, r.thigh), (None, None));
+    assert!(r.leg.is_some());
+    assert!(r.rows().iter().any(|(_, v)| v.is_none()));
+    ed.undo().unwrap();
+    assert!((sheet_reading(&ed, img, sheet).shin.unwrap().value - 50.0).abs() < 1e-9);
+    ed.undo().unwrap();
+    assert!((sheet_reading(&ed, img, sheet).shin.unwrap().value - 100.0).abs() < 1e-9);
+    ed.redo().unwrap();
+    assert!((sheet_reading(&ed, img, sheet).shin.unwrap().value - 50.0).abs() < 1e-9);
+    // Deshacer hasta antes de crearla la quita; rehacer la devuelve.
+    ed.undo().unwrap();
+    ed.undo().unwrap();
+    assert!(ed
+        .document()
+        .image(img)
+        .unwrap()
+        .measurement(sheet)
+        .is_none());
+    ed.redo().unwrap();
+    assert!((sheet_reading(&ed, img, sheet).shin.unwrap().value - 100.0).abs() < 1e-9);
+
+    // Eje degenerado: la ficha entera da error al evaluar.
+    ed.move_point(img, sheet, 1, p(100.0, 0.0)).unwrap();
+    assert_eq!(
+        ed.document().evaluate(img, sheet),
+        Err(DomainError::DegenerateSheet)
+    );
+}
+
+#[test]
+fn sheet_without_chin_shows_only_its_stature() {
+    let (mut ed, img) = editor_with_image();
+    ed.set_marking_error(0.0).unwrap();
+    let pts: Vec<_> = sheet_points()
+        .into_iter()
+        .filter(|(l, _)| *l != Landmark::Chin)
+        .collect();
+    let sheet = ed
+        .add_measurement(img, Shape::sheet(&pts).unwrap())
+        .unwrap();
+    let reading = ed.document().evaluate(img, sheet).unwrap();
+    assert_eq!(reading.to_string(), "800,0 px");
+    let Reading::Sheet(r) = reading else { panic!() };
+    assert_eq!((r.head, r.heads, r.shoulders_in_heads), (None, None, None));
+    assert_eq!(r.rows().iter().filter(|(_, v)| v.is_none()).count(), 3);
+}
+
+#[test]
+fn sheet_counts_as_its_stature() {
+    let (mut ed, img) = editor_with_image();
+    ed.set_marking_error(0.0).unwrap();
+    let sheet = ed
+        .add_measurement(img, Shape::sheet(&sheet_points()).unwrap())
+        .unwrap();
+    let head = distance(&mut ed, img, p(300.0, 0.0), p(300.0, 100.0));
+
+    // Proporción con la ficha como numerador y como denominador.
+    let r1 = ed.add_measurement(img, Shape::ratio(sheet, head)).unwrap();
+    let r2 = ed.add_measurement(img, Shape::ratio(head, sheet)).unwrap();
+    assert_eq!(
+        ed.document().evaluate(img, r1).unwrap(),
+        Reading::Ratio(Estimate::exact(8.0))
+    );
+    assert_eq!(
+        ed.document().evaluate(img, r2).unwrap(),
+        Reading::Ratio(Estimate::exact(0.125))
+    );
+    let doc = ed.document();
+    assert_eq!(
+        doc.height_in_heads(sheet, head).unwrap(),
+        Estimate::exact(8.0)
+    );
+    // Como «cabeza», la ficha aporta su cabeza (100 px).
+    let body = doc.length_in(img, sheet, Unit::Pixel).unwrap();
+    assert_eq!(body.value, 800.0);
+    assert_eq!(
+        doc.height_in_heads(head, sheet).unwrap(),
+        Estimate::exact(1.0)
+    );
+    assert_eq!(
+        doc.height_in_heads(sheet, sheet).unwrap(),
+        Estimate::exact(8.0)
+    );
+    let stature = doc
+        .estimate_stature(img, sheet, crate::domain::Canon::Realistic)
+        .unwrap();
+    assert!((stature.value - 750.0).abs() < 1e-9);
+
+    // Con error de marcado: la misma ficha en ambos lados da sus propias
+    // cabezas con el margen correlacionado, igual que una regla.
+    ed.set_marking_error(1.5).unwrap();
+    let ruler = ed
+        .add_measurement(
+            img,
+            Shape::from_points(
+                ToolKind::HeadRuler,
+                vec![p(100.0, 0.0), p(100.0, 100.0), p(100.0, 800.0)],
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    let doc = ed.document();
+    assert_eq!(
+        doc.height_in_heads(sheet, sheet).unwrap(),
+        doc.height_in_heads(ruler, ruler).unwrap()
+    );
+    assert_eq!(
+        doc.height_in_heads(head, sheet).unwrap(),
+        doc.height_in_heads(head, ruler).unwrap()
+    );
+    let canon = crate::domain::Canon::Heroic;
+    assert_eq!(
+        doc.estimate_stature(img, sheet, canon).unwrap(),
+        doc.estimate_stature(img, ruler, canon).unwrap()
+    );
+    ed.set_marking_error(0.0).unwrap();
+
+    // Mentón mal colocado: como cabeza falla, como estatura no.
+    ed.move_point(img, sheet, 2, p(100.0, -5.0)).unwrap();
+    let doc = ed.document();
+    assert_eq!(
+        doc.estimate_stature(img, sheet, canon),
+        Err(DomainError::MisplacedLandmark(Landmark::Chin))
+    );
+    assert_eq!(
+        doc.height_in_heads(head, sheet),
+        Err(DomainError::MisplacedLandmark(Landmark::Chin))
+    );
+    assert!(doc.height_in_heads(sheet, head).is_ok());
+    assert_eq!(
+        doc.evaluate(img, r1).unwrap(),
+        Reading::Ratio(Estimate::exact(8.0))
+    );
+    assert_eq!(sheet_reading(&ed, img, sheet).heads, None);
+
+    // Sin mentón: como cabeza dice qué falta.
+    let pts: Vec<_> = sheet_points()
+        .into_iter()
+        .filter(|(l, _)| *l != Landmark::Chin)
+        .collect();
+    let no_chin = ed
+        .add_measurement(img, Shape::sheet(&pts).unwrap())
+        .unwrap();
+    assert_eq!(
+        ed.document().estimate_stature(img, no_chin, canon),
+        Err(DomainError::MissingLandmark(Landmark::Chin))
+    );
+
+    // Como referencia: su eje coronilla→suelo.
+    let r = ed
+        .add_reference_from_measurement(img, sheet, ReferenceSource::CharacterHeight, cm(160.0))
+        .unwrap();
+    let pts = ed
+        .document()
+        .image(img)
+        .unwrap()
+        .reference(r)
+        .unwrap()
+        .points()
+        .to_vec();
+    assert_eq!(pts, vec![p(100.0, 0.0), p(100.0, 800.0)]);
+    let q = ed
+        .document()
+        .length_in(img, sheet, Unit::Length(LengthUnit::Centimeter))
+        .unwrap();
+    assert!((q.value - 160.0).abs() < 1e-9);
+
+    // Transferencia de escala desde la ficha a otra imagen.
+    let b = ed.add_image("detalle", vec![1u8; 8], 100, 100).unwrap();
+    let t = ed
+        .transfer_scale(img, sheet, b, vec![p(0.0, 0.0), p(0.0, 80.0)])
+        .unwrap();
+    let len = ed
+        .document()
+        .image(b)
+        .unwrap()
+        .reference(t)
+        .unwrap()
+        .real_length()
+        .unwrap();
+    assert!((len.value() - 160.0).abs() < 1e-9);
+}
+
 #[test]
 fn transfer_scale_between_images() {
     let (mut ed, a) = editor_with_image();
@@ -898,10 +1174,18 @@ fn random_shape(rng: &mut Lcg) -> Shape {
         ToolKind::Width,
         ToolKind::Rectangle,
         ToolKind::HeadRuler,
+        ToolKind::Sheet,
     ];
     let kind = rng.pick(&kinds).unwrap();
     let ToolInput::Points { min, max } = kind.input() else {
-        unreachable!()
+        // Ficha: los obligatorios y cada opcional con probabilidad ½.
+        let mut points: Vec<(Landmark, Point)> = Vec::new();
+        for l in Landmark::ALL {
+            if l.is_required() || rng.chance(50) {
+                points.push((l, rng.point()));
+            }
+        }
+        return Shape::sheet(&points).unwrap();
     };
     let n = min + rng.below((max - min).min(4) + 1);
     Shape::from_points(kind, (0..n).map(|_| rng.point()).collect()).unwrap()
@@ -1105,6 +1389,11 @@ fn check_invariants(ed: &Editor, model: &Model, ctx: &str) {
                             .iter()
                             .all(|q| q.value.is_finite() && q.margin.is_finite())
                 }
+                Reading::Sheet(s) => s.rows().iter().all(|(_, v)| match v {
+                    None => true,
+                    Some(SheetValue::Length(q)) => q.value.is_finite() && q.margin.is_finite(),
+                    Some(SheetValue::Number(e)) => e.value.is_finite() && e.margin.is_finite(),
+                }),
             };
             assert!(finite, "{ctx}: lectura no finita {reading:?}");
             let _ = reading.to_string();

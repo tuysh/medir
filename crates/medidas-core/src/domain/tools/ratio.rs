@@ -41,17 +41,16 @@ impl Ratio {
     }
 
     /// Cuántas cabezas mide `numerador` si `denominador` es un alto de
-    /// cabeza: una regla de cabezas como denominador aporta su cabeza (no su
-    /// estatura). Con la misma regla en ambos lados se devuelven sus propias
+    /// cabeza: una regla de cabezas o una ficha como denominador aporta su
+    /// cabeza (no su estatura). Con la misma regla (o ficha) en ambos lados se devuelven sus propias
     /// cabezas, con el margen que tiene en cuenta que la coronilla es común
     /// a estatura y cabeza (el cociente genérico los trataría como
     /// independientes y sobrestimaría el margen).
     pub(crate) fn evaluate_heads(&self, doc: &Document) -> Result<Estimate, DomainError> {
         if self.numerator == self.denominator {
             if let Some((_, m)) = doc.find_measurement(self.numerator) {
-                if let Shape::HeadRuler(r) = m.shape() {
-                    let [_, _, heads] = r.estimates(doc.marking_error_px())?;
-                    return Ok(heads);
+                if let Some(estimates) = m.shape().head_estimates(doc.marking_error_px()) {
+                    return Ok(estimates?[2]);
                 }
             }
         }
@@ -91,8 +90,8 @@ impl Ratio {
     }
 }
 
-/// Magnitud de la medida `id`. Con `as_head`, una regla de cabezas aporta su
-/// alto de cabeza en vez de su estatura.
+/// Magnitud de la medida `id`. Con `as_head`, una regla de cabezas o una
+/// ficha aporta su alto de cabeza en vez de su estatura.
 fn magnitude(
     doc: &Document,
     id: MeasurementId,
@@ -104,27 +103,35 @@ fn magnitude(
     if matches!(m.shape(), Shape::Ratio(_)) {
         return Err(DomainError::NestedRatio);
     }
-    // Las longitudes (incluida la estatura de una regla de cabezas, que no
-    // depende del mentón) salen de `length_px`; el resto, de su lectura.
+    // Las longitudes (incluida la estatura de una regla de cabezas o de una
+    // ficha, que no depende del resto de puntos) salen de `length_px`; el
+    // resto, de su lectura.
     let e = doc.marking_error_px();
-    let raw = match (m.shape(), m.shape().length_px(e)) {
-        (Shape::HeadRuler(r), _) if as_head => {
-            let [_, head, _] = r.estimates(e)?;
+    let head = if as_head {
+        m.shape().head_estimates(e)
+    } else {
+        None
+    };
+    let raw = match (head, m.shape().length_px(e)) {
+        (Some(estimates), _) => {
+            let [_, head, _] = estimates?;
             RawReading::Length {
                 px: head.value,
                 sigma: head.margin,
             }
         }
-        (_, Some((px, sigma))) => RawReading::Length { px, sigma },
-        (_, None) => m.shape().raw(doc)?,
+        (None, Some((px, sigma))) => RawReading::Length { px, sigma },
+        (None, None) => m.shape().raw(doc)?,
     };
     let (mag, est) = match raw {
         RawReading::Length { px, sigma } => (
             Magnitude::Spatial(Dimension::Length),
             Estimate::new(px, sigma),
         ),
-        // No se alcanza (`length_px` intercepta las reglas); red de seguridad.
+        // No se alcanza (`length_px` intercepta reglas y fichas); red de
+        // seguridad.
         RawReading::HeadRuler { stature, .. } => (Magnitude::Spatial(Dimension::Length), stature),
+        RawReading::Sheet(s) => (Magnitude::Spatial(Dimension::Length), s.stature),
         RawReading::Rectangle {
             width,
             height,

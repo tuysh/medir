@@ -6,8 +6,9 @@
 //! rechaza con [`LumError::UnsupportedFeature`] los registros posteriores a
 //! ella (un archivo que se declara v1 y trae una regla de cabezas está mal
 //! formado). El escritor declara la menor versión capaz de representar el
-//! documento ([`min_version`]): un documento sin reglas de cabezas sale
-//! como v1 y lo siguen abriendo las versiones anteriores de la app.
+//! documento ([`min_version`]): un documento sin reglas de cabezas ni
+//! fichas sale como v1, uno con reglas pero sin fichas como v2, y lo siguen
+//! abriendo las versiones anteriores de la app.
 //! Subir de versión por un registro nuevo = constante de tipo + brazo en
 //! [`shape_since`] y [`shape_tag`] + lectura y escritura del registro +
 //! subir [`super::FORMAT_VERSION`]. Si algún día una versión cambia la
@@ -19,6 +20,7 @@
 //!
 //! - v1: distancia, polilínea, ángulo, proyección, rectángulo, proporción.
 //! - v2: regla de cabezas (registro de medida 6).
+//! - v3: ficha del personaje (registro de medida 7).
 //!
 //! Todos los enteros y `f64` en little-endian. Textos: `u32` longitud +
 //! UTF-8. Las referencias y las medidas van como registros
@@ -45,6 +47,11 @@
 //!   (3 puntos) · 3 proyección (eje u8 + 2 puntos) · 4 rectángulo
 //!   (2 puntos) · 5 proporción (id u64 + id u64)
 //!   · 6 regla de cabezas (3 puntos: coronilla, mentón, suelo; desde v2)
+//!   · 7 ficha (máscara u16 + un punto por bit activo, en orden de bit;
+//!   desde v3). Bit i = `Landmark::ALL[i]`: 0 coronilla, 1 suelo
+//!   (obligatorios), 2 mentón, 3 un hombro, 4 el otro hombro, 5 codo,
+//!   6 muñeca, 7 cintura, 8 entrepierna, 9 rodilla. Bits desconocidos ⇒
+//!   `UnsupportedFeature`; longitud ≠ 2 + 16·nº bits ⇒ `Corrupt`.
 //! punto:      x f64 · y f64
 //! unidad_long: 0 mm · 1 cm · 2 m · 3 in · 4 ft
 //! ```
@@ -55,9 +62,9 @@ use super::codec::{Input, Output};
 use super::LumError;
 use crate::domain::{
     Angle, Axis, CustomUnit, Distance, Document, HeadRuler, ImageBytes, ImageId, ImageParts,
-    LengthUnit, Measurement, MeasurementId, Point, Polyline, Projected, Ratio, RealLength,
-    Rectangle, Reference, ReferenceId, ReferenceImage, ReferenceKind, ReferenceSource, Shape, Unit,
-    UnitId, MAX_NAME_BYTES, MAX_PATH_POINTS,
+    Landmark, LengthUnit, Measurement, MeasurementId, Point, Polyline, Projected, Ratio,
+    RealLength, Rectangle, Reference, ReferenceId, ReferenceImage, ReferenceKind, ReferenceSource,
+    Shape, Sheet, Unit, UnitId, MAX_NAME_BYTES, MAX_PATH_POINTS,
 };
 
 // Topes de recuento: los aplican tanto el escritor como el lector, de modo
@@ -83,6 +90,7 @@ const SHAPE_PROJECTED: u8 = 3;
 const SHAPE_RECTANGLE: u8 = 4;
 const SHAPE_RATIO: u8 = 5;
 const SHAPE_HEAD_RULER: u8 = 6;
+const SHAPE_SHEET: u8 = 7;
 
 /// Primera versión del formato que admite cada tipo de registro de medida;
 /// `None` si esta compilación no lo conoce.
@@ -96,6 +104,7 @@ const fn shape_since(tag: u8) -> Option<u16> {
     match tag {
         SHAPE_DISTANCE..=SHAPE_RATIO => Some(1),
         SHAPE_HEAD_RULER => Some(2),
+        SHAPE_SHEET => Some(3),
         _ => None,
     }
 }
@@ -109,6 +118,7 @@ const fn shape_tag(shape: &Shape) -> u8 {
         Shape::Projected(_) => SHAPE_PROJECTED,
         Shape::Rectangle(_) => SHAPE_RECTANGLE,
         Shape::HeadRuler(_) => SHAPE_HEAD_RULER,
+        Shape::Sheet(_) => SHAPE_SHEET,
         Shape::Ratio(_) => SHAPE_RATIO,
     }
 }
@@ -239,6 +249,7 @@ fn write_shape<W: Write>(out: &mut Output<W>, shape: &Shape) -> Result<(), LumEr
     let len = match shape {
         Shape::Polyline(_) => 4 + points_len,
         Shape::Projected(_) => 1 + points_len,
+        Shape::Sheet(_) => 2 + points_len,
         Shape::Ratio(_) => 16,
         Shape::Distance(_) | Shape::Angle(_) | Shape::Rectangle(_) | Shape::HeadRuler(_) => {
             points_len
@@ -256,6 +267,7 @@ fn write_shape<W: Write>(out: &mut Output<W>, shape: &Shape) -> Result<(), LumEr
             out.u64(r.numerator().raw())?;
             out.u64(r.denominator().raw())?;
         }
+        Shape::Sheet(s) => out.u16(s.mask())?,
         _ => {}
     }
     write_points(out, pts)
@@ -304,7 +316,9 @@ fn read_image<R: Read>(input: &mut Input<R>, version: u16) -> Result<ReferenceIm
     for _ in 0..n {
         let id = MeasurementId::from_raw(input.u64()?);
         let name = input.string(MAX_NAME_BYTES)?;
-        let shape = record(input, |input, tag| read_shape(input, tag, version))?;
+        let shape = record(input, |input, tag, len| {
+            read_shape(input, tag, len, version)
+        })?;
         measurements.push(Measurement::new(id, name, shape)?);
     }
 
@@ -367,10 +381,11 @@ fn read_unit<R: Read>(input: &mut Input<R>) -> Result<Unit, LumError> {
 }
 
 /// Lee un registro `tipo u8 + longitud u32 + carga` y comprueba que el
-/// lector de la carga consume exactamente la longitud declarada.
+/// lector de la carga (que recibe el tipo y la longitud declarada) consume
+/// exactamente esa longitud.
 fn record<R: Read, T>(
     input: &mut Input<R>,
-    read: impl FnOnce(&mut Input<R>, u8) -> Result<T, LumError>,
+    read: impl FnOnce(&mut Input<R>, u8, u64) -> Result<T, LumError>,
 ) -> Result<T, LumError> {
     let tag = input.u8()?;
     let len = u64::from(input.u32()?);
@@ -378,7 +393,7 @@ fn record<R: Read, T>(
         return Err(LumError::Truncated);
     }
     let end = input.remaining() - len;
-    let value = read(input, tag)?;
+    let value = read(input, tag, len)?;
     if input.remaining() != end {
         return Err(LumError::Corrupt("longitud de registro incoherente"));
     }
@@ -402,7 +417,7 @@ fn read_reference<R: Read>(input: &mut Input<R>) -> Result<Reference, LumError> 
         },
         _ => return Err(LumError::Corrupt("origen de referencia desconocido")),
     };
-    record(input, |input, tag| match tag {
+    record(input, |input, tag, _| match tag {
         REF_LENGTH => {
             let n = input.count(MAX_POINTS, POINT)?;
             let path = read_points(input, n)?;
@@ -416,7 +431,12 @@ fn read_reference<R: Read>(input: &mut Input<R>) -> Result<Reference, LumError> 
     })
 }
 
-fn read_shape<R: Read>(input: &mut Input<R>, tag: u8, version: u16) -> Result<Shape, LumError> {
+fn read_shape<R: Read>(
+    input: &mut Input<R>,
+    tag: u8,
+    len: u64,
+    version: u16,
+) -> Result<Shape, LumError> {
     if !shape_since(tag).is_some_and(|since| since <= version) {
         return Err(LumError::UnsupportedFeature("herramienta de medición"));
     }
@@ -454,6 +474,27 @@ fn read_shape<R: Read>(input: &mut Input<R>, tag: u8, version: u16) -> Result<Sh
             let [crown, chin, ground] = read_fixed(input)?;
             Shape::HeadRuler(HeadRuler::new(crown, chin, ground)?)
         }
+        SHAPE_SHEET => Shape::Sheet(read_sheet(input, len)?),
         _ => return Err(LumError::UnsupportedFeature("herramienta de medición")),
     })
+}
+
+/// Carga del registro de la ficha: máscara + puntos presentes.
+fn read_sheet<R: Read>(input: &mut Input<R>, len: u64) -> Result<Sheet, LumError> {
+    let mask = input.u16()?;
+    if mask & !Landmark::KNOWN_MASK != 0 {
+        return Err(LumError::UnsupportedFeature("punto de la ficha"));
+    }
+    if len != 2 + u64::from(mask.count_ones()) * POINT {
+        return Err(LumError::Corrupt("longitud de registro incoherente"));
+    }
+    let mut pairs = [(Landmark::Crown, Point::default()); Landmark::ALL.len()];
+    let mut n = 0;
+    for landmark in Landmark::ALL {
+        if mask & landmark.bit() != 0 {
+            pairs[n] = (landmark, read_point(input)?);
+            n += 1;
+        }
+    }
+    Ok(Sheet::new(&pairs[..n])?)
 }

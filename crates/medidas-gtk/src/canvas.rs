@@ -105,7 +105,7 @@ pub fn connect(ui: &Rc<Ui>) {
             let redraw = {
                 let mut st = ui.state.borrow_mut();
                 st.cursor = Some((x, y));
-                st.loupe_visible() || !st.pending.is_empty()
+                st.loupe_visible() || !st.pending.is_empty() || !st.sheet.is_empty()
             };
             if redraw {
                 ui.canvas.queue_draw();

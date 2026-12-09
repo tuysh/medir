@@ -278,6 +278,39 @@ mod tests {
     }
 
     #[test]
+    fn every_sheet_point_is_a_handle_and_can_be_moved() {
+        use medidas_core::Landmark;
+        let (mut ed, img) = setup();
+        let pairs = [
+            (Landmark::Crown, Point::new(100.0, 100.0)),
+            (Landmark::Ground, Point::new(100.0, 500.0)),
+            (Landmark::Waist, Point::new(160.0, 300.0)),
+        ];
+        let m = ed
+            .add_measurement(img, Shape::sheet(&pairs).unwrap())
+            .unwrap();
+        let view = View::default();
+        let image = ed.document().image(img).unwrap();
+        for (i, (_, p)) in pairs.iter().enumerate() {
+            assert_eq!(
+                pick(image, &view, (p.x + 2.0, p.y - 2.0), None),
+                Some(Target::Handle(Owner::Measurement(m), i))
+            );
+        }
+        // El eje es un cuerpo seleccionable.
+        assert_eq!(
+            pick(image, &view, (100.0, 200.0), None),
+            Some(Target::Body(Owner::Measurement(m)))
+        );
+        ed.move_point(img, m, 2, Point::new(170.0, 320.0)).unwrap();
+        let image = ed.document().image(img).unwrap();
+        assert_eq!(
+            pick(image, &view, (170.0, 320.0), None),
+            Some(Target::Handle(Owner::Measurement(m), 2))
+        );
+    }
+
+    #[test]
     fn ratio_has_no_geometry() {
         let (mut ed, img) = setup();
         let a = add(

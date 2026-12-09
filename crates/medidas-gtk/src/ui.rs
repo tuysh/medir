@@ -53,6 +53,14 @@ pub struct Header {
     pub save: gtk::Button,
 }
 
+/// Botones del modo guiado de la ficha (visibles solo con esa herramienta).
+pub struct GuideBar {
+    pub root: gtk::Box,
+    pub back: gtk::Button,
+    pub skip: gtk::Button,
+    pub finish: gtk::Button,
+}
+
 pub struct Ui {
     pub window: gtk::ApplicationWindow,
     pub state: RefCell<State>,
@@ -68,6 +76,7 @@ pub struct Ui {
     pub palette: Vec<(Tool, gtk::ToggleButton)>,
     pub banner: gtk::Revealer,
     pub hint: gtk::Label,
+    pub guide: GuideBar,
     pub toast: Toast,
     pub sidebar: Sidebar,
     pub inspector: Inspector,
@@ -83,6 +92,9 @@ struct Chrome {
     can_save: bool,
     has_images: bool,
     tool: Tool,
+    /// Estado de los botones del modo guiado: (atrás, saltar, terminar);
+    /// `None` si la herramienta activa no es la ficha.
+    guide: Option<(bool, bool, bool)>,
     banner: bool,
     hint: String,
     cursor: &'static str,
@@ -198,6 +210,13 @@ impl Ui {
                 can_save: st.has_images() || modified,
                 has_images: st.has_images(),
                 tool: st.tool,
+                guide: st.tool.is_sheet().then(|| {
+                    (
+                        st.sheet.can_back(),
+                        st.sheet.can_skip(),
+                        st.sheet.can_finish(),
+                    )
+                }),
                 banner: uncalibrated && st.tool != Tool::Calibrate,
                 hint: hint_for(&st),
                 cursor: cursor_name(st.tool, st.space_down),
@@ -223,6 +242,11 @@ impl Ui {
         }
         self.banner.set_reveal_child(c.banner);
         self.hint.set_text(&c.hint);
+        let (back, skip, finish) = c.guide.unwrap_or_default();
+        self.guide.root.set_visible(c.guide.is_some());
+        self.guide.back.set_sensitive(back);
+        self.guide.skip.set_sensitive(skip);
+        self.guide.finish.set_sensitive(finish);
         self.canvas.set_cursor_from_name(Some(c.cursor));
         // La acción anunciada ya no se puede deshacer (se deshizo por otro
         // camino o un cambio posterior la haría pisar algo): fuera el botón.
@@ -284,6 +308,7 @@ impl Ui {
             let mut st = self.state.borrow_mut();
             st.tool = tool;
             st.pending.clear();
+            st.sheet.clear();
             st.ratio_first = None;
             st.last_click = None;
         }
@@ -317,6 +342,7 @@ impl Ui {
         match tool {
             Tool::Select => {}
             Tool::Measure(ToolKind::Ratio) => self.ratio_click(x, y),
+            Tool::Measure(ToolKind::Sheet) => self.sheet_click(x, y),
             Tool::Calibrate | Tool::Measure(_) => self.place_point(tool, x, y, time),
         }
     }
@@ -369,6 +395,10 @@ impl Ui {
 
     /// Intro: da por terminada la medida o la calibración.
     pub fn finish_path(self: &Rc<Self>) {
+        if self.state.borrow().tool.is_sheet() {
+            self.sheet_finish();
+            return;
+        }
         self.finish_path_with(false);
     }
 
@@ -414,6 +444,82 @@ impl Ui {
         self.refresh();
     }
 
+    /// Clic con la ficha guiada: marca el punto que toca; con los diez
+    /// marcados crea la ficha.
+    fn sheet_click(self: &Rc<Self>, x: f64, y: f64) {
+        let complete = {
+            let mut st = self.state.borrow_mut();
+            if st.calibration_open {
+                return;
+            }
+            let Some(img) = st.active_image() else { return };
+            let (w, h) = (img.width(), img.height());
+            // Un clic sobre el último punto marcado no añade uno repetido.
+            let near_last = st
+                .sheet
+                .pairs()
+                .last()
+                .map(|(_, p)| st.view.to_screen(*p))
+                .is_some_and(|(px, py)| (px - x).hypot(py - y) < 3.0);
+            if near_last {
+                return;
+            }
+            let p = clamp_to_image(st.view.to_image(x, y), w, h);
+            st.sheet.mark(p);
+            st.sheet.is_complete()
+        };
+        if complete {
+            self.sheet_finish();
+        } else {
+            self.refresh_chrome();
+            self.canvas.queue_draw();
+        }
+    }
+
+    /// «Saltar»: deja sin marcar el punto opcional que toca.
+    pub fn sheet_skip(self: &Rc<Self>) {
+        self.state.borrow_mut().sheet.skip();
+        self.refresh_chrome();
+        self.canvas.queue_draw();
+    }
+
+    /// «Atrás»: vuelve al punto anterior.
+    pub fn sheet_back(self: &Rc<Self>) {
+        self.state.borrow_mut().sheet.back();
+        self.refresh_chrome();
+        self.canvas.queue_draw();
+    }
+
+    /// «Terminar» (o el décimo punto): crea la ficha con lo marcado, la
+    /// selecciona y vuelve a Seleccionar para que el siguiente clic no
+    /// empiece otra.
+    pub fn sheet_finish(self: &Rc<Self>) {
+        let error = {
+            let mut st = self.state.borrow_mut();
+            if !st.tool.is_sheet() || !st.sheet.can_finish() {
+                return;
+            }
+            let Some(img) = st.active else { return };
+            let pairs = st.sheet.pairs();
+            let result =
+                Shape::sheet(&pairs).and_then(|shape| st.editor.add_measurement(img, shape));
+            match result {
+                Ok(id) => {
+                    st.sheet.clear();
+                    st.last_click = None;
+                    st.selection = Some(Owner::Measurement(id));
+                    st.tool = Tool::Select;
+                    None
+                }
+                Err(e) => Some(e.to_string()),
+            }
+        };
+        if let Some(e) = error {
+            self.toast(&format!("No se pudo crear la ficha: {e}"));
+        }
+        self.refresh();
+    }
+
     fn ratio_click(self: &Rc<Self>, x: f64, y: f64) {
         let error = {
             let mut st = self.state.borrow_mut();
@@ -451,8 +557,9 @@ impl Ui {
     pub fn cancel(self: &Rc<Self>) {
         let (busy, tool, selected) = {
             let mut st = self.state.borrow_mut();
-            let busy = !st.pending.is_empty() || st.ratio_first.is_some();
+            let busy = !st.pending.is_empty() || !st.sheet.is_empty() || st.ratio_first.is_some();
             st.pending.clear();
+            st.sheet.clear();
             st.ratio_first = None;
             st.last_click = None;
             // Esc con el botón aún pulsado: al soltar no se coloca el punto.
@@ -539,6 +646,7 @@ impl Ui {
         {
             let mut st = self.state.borrow_mut();
             st.pending.clear();
+            st.sheet.clear();
             st.ratio_first = None;
         }
         self.refresh();
@@ -548,6 +656,7 @@ impl Ui {
 pub fn reset_view_state(st: &mut State) {
     st.selection = None;
     st.pending.clear();
+    st.sheet.clear();
     st.ratio_first = None;
     st.last_click = None;
     st.fit_pending = true;
@@ -578,6 +687,10 @@ fn hint_for(st: &State) -> String {
                 "Proporción: elige la segunda medida".to_owned()
             }
         }
+        Tool::Measure(ToolKind::Sheet) => match st.sheet.next() {
+            Some(l) => format!("Ficha · {} de 10: marca {}", st.sheet.position(), l.name()),
+            None => "Ficha: lista".to_owned(),
+        },
         Tool::Measure(ToolKind::HeadRuler) => match st.pending.len() {
             0 => "Regla de cabezas: marca la coronilla".to_owned(),
             1 => "Regla de cabezas: marca el mentón".to_owned(),

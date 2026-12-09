@@ -12,7 +12,7 @@
 //!
 //! **Migración.** La versión se lee antes que nada. Se escribe la menor
 //! versión capaz de representar el documento (v1 si no tiene reglas de
-//! cabezas), para que las versiones anteriores de la app sigan abriendo
+//! cabezas ni fichas, v2 si tiene reglas pero no fichas), para que las versiones anteriores de la app sigan abriendo
 //! lo que no usa nada nuevo; [`FORMAT_VERSION`] es la más nueva que se
 //! escribe y se lee. Hasta ahora las versiones solo añaden
 //! tipos de registro, así que un único lector (`body.rs`) sirve para todas:
@@ -26,6 +26,7 @@
 //!
 //! - v1: formato inicial.
 //! - v2: registro de medida 6 (regla de cabezas).
+//! - v3: registro de medida 7 (ficha del personaje).
 //!
 //! **Robustez.** Toda longitud o recuento se contrasta con los bytes que
 //! quedan en el archivo antes de reservar memoria; los valores se validan
@@ -57,7 +58,7 @@ pub const EXTENSION: &str = "lum";
 pub const MAGIC: [u8; 8] = [0x89, b'L', b'U', b'M', b'\r', b'\n', 0x1A, b'\n'];
 /// Versión de formato más nueva que esta compilación escribe y lee (cada
 /// archivo se escribe con la menor que lo puede representar).
-pub const FORMAT_VERSION: u16 = 2;
+pub const FORMAT_VERSION: u16 = 3;
 
 const HEADER_LEN: u64 = 8 + 2 + 2;
 const TRAILER_LEN: u64 = 4;

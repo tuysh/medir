@@ -22,6 +22,7 @@ mod icons;
 mod inspector;
 mod paint;
 mod shapes;
+mod sheet_guide;
 mod sidebar;
 mod state;
 mod ui;

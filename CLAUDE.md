@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Existe el núcleo `crates/medidas-core` (dominio, casos de uso, formato `.lum`; sin dependencias externas). La UI es `crates/medidas-gtk` (binario `medidas-lun`, `gtk4` 0.11 con feature `v4_14`, sin libadwaita; exige Rust ≥ 1.92). Aún no se ha probado en Windows.
 
-En la UI, la lógica sin GTK (transformación de vista, geometría de trazos, detección bajo el cursor) vive en `view.rs`, `shapes.rs` y `hit.rs` con tests; el resto de módulos solo traduce eventos a llamadas al `Editor` y repinta. Solo la imagen activa tiene textura decodificada.
+En la UI, la lógica sin GTK (transformación de vista, geometría de trazos, detección bajo el cursor, pasos del modo guiado de la ficha) vive en `view.rs`, `shapes.rs`, `hit.rs` y `sheet_guide.rs` con tests; el resto de módulos solo traduce eventos a llamadas al `Editor` y repinta. Solo la imagen activa tiene textura decodificada.
 
 Reglas de la UI que costaron fallos reales (ver también la cabecera de `ui.rs`):
 
@@ -16,6 +16,8 @@ Reglas de la UI que costaron fallos reales (ver también la cabecera de `ui.rs`)
 - `refresh()` actualiza en sitio y solo reconstruye una lista si cambian sus ids; `refresh_all()` solo al abrir documento. Durante un arrastre solo se repinta el lienzo y los textos de valor.
 - Operaciones compuestas van en `Editor::group` (un solo paso de deshacer); el «Deshacer» de un aviso usa `undo_action(rev)`, nunca `undo()` a ciegas.
 - Pintado (`paint.rs`): la imagen activa se convierte una vez a `cairo::ImageSurface` (se suelta la textura) y toda la escena va en **un único nodo cairo con los límites enteros del lienzo completo**, fondo opaco incluido. No vuelvas a nodos de textura ni a nodos con cajas pequeñas que cambian entre fotogramas: con el renderizador cairo, el repintado parcial deja contornos de rectángulos en pantalla y la textura se reconvierte entera en cada fotograma.
+- Un hijo de un `gtk::Overlay` que acepta clics los captura en toda su caja, también en sus huecos y sobre hijos que no los aceptan: el texto de ayuda y la barra del modo guiado son hijos separados del overlay, y el texto nunca acepta clics (si no, se traga los que van al lienzo).
+- Las etiquetas del inspector no deben pedir más ancho natural que el panel (`set_width_chars(1)` + `set_max_width_chars` + ajuste de línea): si no, seleccionar una medida ensancha el panel y desplaza el lienzo.
 - Sin iconos del tema (se dibujan en `icons.rs`) y renderizador cairo por defecto (`main.rs`; `GSK_RENDERER=gl` lo revierte): ~53 MB en vacío frente a >120 MB con GL.
 
 La app es de instancia única: si queda un proceso `medidas-lun` vivo dentro del contenedor (p. ej. tras un `timeout` que solo mató a `distrobox enter`), un segundo lanzamiento se reenvía a él y sale sin hacer nada. Mátalo antes con `distrobox enter rust -- pkill medidas-lun`.
@@ -94,8 +96,8 @@ Puntos del núcleo que no se ven leyendo un solo archivo:
 - **Toda modificación pasa por `app::Editor`** (los mutadores del dominio son `pub(crate)`): así todo entra en el historial de deshacer. El historial guarda diferencias (`Change` y su inverso), nunca copias del documento; los bytes de imagen se comparten con `Arc` (`ImageBytes`).
 - **El núcleo no decodifica imágenes**: guarda los bytes PNG/JPEG originales; la UI decodifica solo la imagen activa.
 - **Calibración = conjunto de referencias por imagen** (segmento o camino + longitud real con tolerancia). La escala se combina al vuelo y todo resultado lleva margen ± (`Quantity`, `Estimate`). Unidades personalizadas («cabezas») y unidad de visualización son por imagen.
-- **Herramientas = enum `Shape`**, un módulo por herramienta en `domain/tools/`. Añadir una: módulo nuevo + variante + brazos de `match` (incluido el códec `.lum`, con un tipo de registro nuevo). Hoy: distancia, polilínea, ángulo, altura, anchura, rectángulo, regla de cabezas (coronilla, mentón, suelo → cabezas, estatura y canon más parecido) y proporción.
-- **`.lum`**: mágico + versión + registros `tipo+longitud+carga` + CRC-32. Versión actual: 2. Un tipo de registro nuevo exige subir la versión: un único lector (`adapters/lum/body.rs`) lee todas, con una tabla (`shape_since`) que dice desde qué versión existe cada registro. Al guardar se escribe la versión mínima que el documento necesita (`min_version`), para que lo abran versiones anteriores de la app si no usa nada nuevo. Solo si una versión cambiara la disposición del cuerpo haría falta ramificar por versión. `tests/fixtures/v1-completo.lum` es un archivo v1 real: no lo regeneres con el código actual.
+- **Herramientas = enum `Shape`**, un módulo por herramienta en `domain/tools/`. Añadir una: módulo nuevo + variante + brazos de `match` (incluido el códec `.lum`, con un tipo de registro nuevo). Hoy: distancia, polilínea, ángulo, altura, anchura, rectángulo, regla de cabezas (coronilla, mentón, suelo → cabezas, estatura y canon más parecido), ficha (`Sheet`: puntos del cuerpo con nombre, `Landmark`; coronilla y suelo obligatorios, el resto opcionales → estatura, cabezas, hombros, torso, brazo, pierna y proporciones) y proporción. Regla y ficha cuentan como longitud por su estatura.
+- **`.lum`**: mágico + versión + registros `tipo+longitud+carga` + CRC-32. Versión actual: 3. Un tipo de registro nuevo exige subir la versión: un único lector (`adapters/lum/body.rs`) lee todas, con una tabla (`shape_since`) que dice desde qué versión existe cada registro. Al guardar se escribe la versión mínima que el documento necesita (`min_version`), para que lo abran versiones anteriores de la app si no usa nada nuevo. Solo si una versión cambiara la disposición del cuerpo haría falta ramificar por versión. `tests/fixtures/v1-completo.lum` y `v2-completo.lum` son archivos reales escritos por versiones anteriores: no los regeneres con el código actual; al subir de versión, añade el de la versión que se deja atrás.
 
 ## Forma de trabajo: orquestador + subagentes
 
@@ -107,6 +109,12 @@ La sesión principal es **solo orquestadora**: planifica, reparte, integra y dec
 | `codificador-sonnet` | Sonnet 5.5 | Implementación bien acotada: widgets y vistas GTK, herramientas que siguen un patrón ya establecido, refactors mecánicos. |
 | `puntual-haiku` | Haiku 5.5 | Tareas muy concretas y pequeñas: renombrar, ajustar un texto, un cambio de una línea, buscar un dato. |
 | `verificador-opus` | Opus 5.5 | Revisa lo que entregan los codificadores y escribe/ejecuta tests. No implementa funcionalidades. |
+
+Commits y pull requests:
+
+- Mensaje de commit `área: descripción`, en español. Termina con la etiqueta del kernel de Linux para commits asistidos por IA, una línea por modelo que haya escrito código: `Assisted-by: Claude:<id-del-modelo>` (p. ej. `Assisted-by: Claude:claude-opus-5-5`). Sin `Co-Authored-By` y sin `Signed-off-by` (ese solo lo añade una persona).
+- Sin URL de la sesión, ni en los commits ni en la descripción de los pull requests.
+- Un pull request por función de `TAREAS.md`, en borrador hasta que esté completa.
 
 Pautas de orquestación:
 

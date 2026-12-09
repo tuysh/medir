@@ -610,6 +610,7 @@ fn length_path(shape: &Shape) -> Result<Vec<Point>, DomainError> {
         }
         // La estatura: eje coronilla→suelo.
         Shape::HeadRuler(r) => Ok(vec![r.crown(), r.ground()]),
+        Shape::Sheet(s) => Ok(vec![s.crown(), s.ground()]),
         _ => Err(DomainError::NotALength),
     }
 }

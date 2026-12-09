@@ -1,7 +1,7 @@
 //! Geometría de dibujo de las medidas: qué trazos pintar y dónde poner la
 //! etiqueta. Todo en píxeles de imagen; sin GTK.
 
-use medidas_core::{Axis, HeadRuler, Point, Shape};
+use medidas_core::{Axis, HeadRuler, Landmark, Point, Shape, Sheet};
 
 /// Un trazo de la figura.
 #[derive(Debug, Clone, PartialEq)]
@@ -60,6 +60,7 @@ pub fn outline(shape: &Shape) -> Vec<Stroke> {
             }]
         }
         Shape::HeadRuler(r) => head_ruler_outline(r),
+        Shape::Sheet(s) => sheet_outline(s),
         Shape::Ratio(_) => Vec::new(),
         // `Shape` no es `non_exhaustive`, pero un trazo vacío es lo seguro
         // si algún día se añade una variante sin puntos.
@@ -106,6 +107,77 @@ fn head_ruler_outline(r: &HeadRuler) -> Vec<Stroke> {
     out
 }
 
+/// Ficha del personaje: eje coronilla→suelo con marcas en los extremos;
+/// por cada nivel presente (mentón, hombros, cintura, entrepierna, rodilla)
+/// una marca perpendicular en la proyección del punto sobre el eje y, si el
+/// punto no cae sobre él, una guía hasta esa proyección; segmento
+/// hombro–hombro y camino del brazo (el del «otro hombro»).
+fn sheet_outline(s: &Sheet) -> Vec<Stroke> {
+    let (crown, ground) = (s.crown(), s.ground());
+    let mut out = vec![Stroke::main(vec![crown, ground])];
+    let (dx, dy) = (ground.x - crown.x, ground.y - crown.y);
+    let len = dx.hypot(dy);
+    let axis = (len > 1e-9).then(|| (dx / len, dy / len));
+    let at = |l: Landmark| s.point(l);
+
+    // Semilongitud de las marcas: un cuarto de la cabeza si el mentón
+    // cae entre la coronilla y el suelo; si no, una fracción de la estatura.
+    let half = axis
+        .and_then(|(ux, uy)| {
+            let chin = at(Landmark::Chin)?;
+            let t = (chin.x - crown.x) * ux + (chin.y - crown.y) * uy;
+            (t > 0.0 && t < len).then_some(t * 0.25)
+        })
+        .unwrap_or(len * 0.03);
+
+    // Marca perpendicular al eje centrada en `c` y guía desde `p`.
+    let level = |out: &mut Vec<Stroke>, p: Point, with_guide: bool| {
+        let Some((ux, uy)) = axis else { return };
+        let t = (p.x - crown.x) * ux + (p.y - crown.y) * uy;
+        let foot = Point::new(crown.x + ux * t, crown.y + uy * t);
+        out.push(Stroke::main(vec![
+            Point::new(foot.x - uy * half, foot.y + ux * half),
+            Point::new(foot.x + uy * half, foot.y - ux * half),
+        ]));
+        if with_guide && p.distance_to(foot) > 0.5 {
+            out.push(Stroke::guide(vec![p, foot]));
+        }
+    };
+
+    level(&mut out, crown, false);
+    level(&mut out, ground, false);
+    if let Some(chin) = at(Landmark::Chin) {
+        level(&mut out, chin, true);
+    }
+    let (a, b) = (at(Landmark::ShoulderA), at(Landmark::ShoulderB));
+    if let (Some(a), Some(b)) = (a, b) {
+        out.push(Stroke::main(vec![a, b]));
+    }
+    let shoulders = match (a, b) {
+        (Some(a), Some(b)) => Some(Point::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0)),
+        (Some(p), None) | (None, Some(p)) => Some(p),
+        (None, None) => None,
+    };
+    if let Some(p) = shoulders {
+        level(&mut out, p, true);
+    }
+    for l in [Landmark::Waist, Landmark::Crotch, Landmark::Knee] {
+        if let Some(p) = at(l) {
+            level(&mut out, p, true);
+        }
+    }
+    if let Some(shoulder) = b {
+        let path: Vec<Point> = [Some(shoulder), at(Landmark::Elbow), at(Landmark::Wrist)]
+            .into_iter()
+            .flatten()
+            .collect();
+        if path.len() >= 2 {
+            out.push(Stroke::main(path));
+        }
+    }
+    out
+}
+
 /// Dónde anclar la etiqueta con el valor.
 pub fn label_anchor(shape: &Shape) -> Option<Point> {
     let mid = |a: Point, b: Point| Point::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0);
@@ -116,7 +188,10 @@ pub fn label_anchor(shape: &Shape) -> Option<Point> {
         }
         Shape::Polyline(p) => Some(path_midpoint(p.points())),
         Shape::Angle(a) => Some(a.points()[1]),
-        Shape::HeadRuler(r) => Some(mid(r.crown(), r.ground())),
+        // La etiqueta se dibuja por encima del ancla: en la coronilla queda
+        // sobre la cabeza y no tapa el esqueleto.
+        Shape::HeadRuler(r) => Some(r.crown()),
+        Shape::Sheet(s) => Some(s.crown()),
         Shape::Rectangle(r) => {
             let [a, b] = [r.points()[0], r.points()[1]];
             Some(Point::new((a.x + b.x) / 2.0, a.y.min(b.y)))
@@ -243,7 +318,7 @@ mod tests {
         assert!((chin.points[0].y - 25.0).abs() < 1e-9);
         assert!((chin.points[0].x.abs() - 6.25).abs() < 1e-9);
         assert!((chin.points[0].x + chin.points[1].x).abs() < 1e-9);
-        assert_eq!(label_anchor(&s), Some(Point::new(0.0, 100.0)));
+        assert_eq!(label_anchor(&s), Some(Point::new(0.0, 0.0)));
         assert!(!is_length(&s));
         assert_eq!(unit_segment(&s), None);
     }
@@ -320,5 +395,149 @@ mod extra_tests {
         // Segmento inicial de longitud cero: no divide por cero.
         let m = path_midpoint(&[p, p, Point::new(3.0, 8.0)]);
         assert_eq!(m, Point::new(3.0, 6.0));
+    }
+}
+
+#[cfg(test)]
+mod sheet_tests {
+    use super::*;
+
+    fn sheet(pts: &[(Landmark, f64, f64)]) -> Shape {
+        let pairs: Vec<_> = pts.iter().map(|&(l, x, y)| (l, Point::new(x, y))).collect();
+        Shape::sheet(&pairs).unwrap()
+    }
+
+    const CROWN: (Landmark, f64, f64) = (Landmark::Crown, 100.0, 0.0);
+    const GROUND: (Landmark, f64, f64) = (Landmark::Ground, 100.0, 200.0);
+
+    fn guides(o: &[Stroke]) -> Vec<&Stroke> {
+        o.iter().filter(|s| s.guide).collect()
+    }
+
+    #[test]
+    fn full_vertical_sheet_has_no_guides_when_all_on_the_axis() {
+        let s = sheet(&[
+            CROWN,
+            GROUND,
+            (Landmark::Chin, 100.0, 25.0),
+            (Landmark::ShoulderA, 80.0, 50.0),
+            (Landmark::ShoulderB, 120.0, 50.0),
+            (Landmark::Elbow, 125.0, 80.0),
+            (Landmark::Wrist, 130.0, 110.0),
+            (Landmark::Waist, 100.0, 100.0),
+            (Landmark::Crotch, 100.0, 110.0),
+            (Landmark::Knee, 100.0, 150.0),
+        ]);
+        let o = outline(&s);
+        assert!(guides(&o).is_empty());
+        // Eje, 2 extremos, mentón, segmento y nivel de hombros, cintura,
+        // entrepierna, rodilla y brazo.
+        assert_eq!(o.len(), 10);
+        assert_eq!(
+            o[0].points,
+            vec![Point::new(100.0, 0.0), Point::new(100.0, 200.0)]
+        );
+        // Marca del mentón: y = 25, semilongitud 0,25 × 25.
+        let chin = &o[3];
+        assert!((chin.points[0].y - 25.0).abs() < 1e-9);
+        assert!((chin.points[0].x - 93.75).abs() < 1e-9);
+        assert!((chin.points[1].x - 106.25).abs() < 1e-9);
+        assert_eq!(
+            o[4].points,
+            vec![Point::new(80.0, 50.0), Point::new(120.0, 50.0)]
+        );
+        assert_eq!(
+            o[9].points,
+            vec![
+                Point::new(120.0, 50.0),
+                Point::new(125.0, 80.0),
+                Point::new(130.0, 110.0)
+            ]
+        );
+        assert_eq!(label_anchor(&s), Some(Point::new(100.0, 0.0)));
+        assert!(!is_length(&s));
+        assert_eq!(unit_segment(&s), None);
+    }
+
+    #[test]
+    fn points_off_the_axis_get_guides_to_their_projection() {
+        let s = sheet(&[CROWN, GROUND, (Landmark::Waist, 130.0, 100.0)]);
+        let o = outline(&s);
+        let g = guides(&o);
+        assert_eq!(g.len(), 1);
+        assert_eq!(
+            g[0].points,
+            vec![Point::new(130.0, 100.0), Point::new(100.0, 100.0)]
+        );
+    }
+
+    #[test]
+    fn a_single_shoulder_has_a_level_mark_and_no_segment_or_arm() {
+        let s = sheet(&[CROWN, GROUND, (Landmark::ShoulderA, 80.0, 50.0)]);
+        let o = outline(&s);
+        // Eje, 2 extremos y la marca del nivel; guía hasta el eje.
+        assert_eq!(o.len(), 5);
+        assert_eq!(guides(&o).len(), 1);
+        assert!(o.iter().all(|s| s.points.len() == 2));
+        assert!(!o
+            .iter()
+            .any(|s| s.points == vec![Point::new(80.0, 50.0), Point::new(80.0, 50.0)]));
+    }
+
+    #[test]
+    fn arm_path_skips_a_missing_elbow_and_needs_the_second_shoulder() {
+        let base = [CROWN, GROUND];
+        let with = |extra: &[(Landmark, f64, f64)]| {
+            let mut v = base.to_vec();
+            v.extend_from_slice(extra);
+            outline(&sheet(&v))
+        };
+        let last = |o: &[Stroke]| o.last().unwrap().points.clone();
+        let (b, e, w) = (
+            (Landmark::ShoulderB, 120.0, 50.0),
+            (Landmark::Elbow, 125.0, 80.0),
+            (Landmark::Wrist, 130.0, 110.0),
+        );
+        assert_eq!(
+            last(&with(&[b, w])),
+            vec![Point::new(120.0, 50.0), Point::new(130.0, 110.0)]
+        );
+        assert_eq!(
+            last(&with(&[b, e])),
+            vec![Point::new(120.0, 50.0), Point::new(125.0, 80.0)]
+        );
+        // Sin ShoulderB (codo y muñeca sueltos) no hay brazo.
+        let o = with(&[e, w]);
+        assert!(o.iter().all(|s| s.points.len() == 2));
+        assert_eq!(o.len(), 3);
+        // Con solo ShoulderB: ni camino.
+        assert!(with(&[b]).iter().all(|s| s.points.len() == 2));
+    }
+
+    #[test]
+    fn only_the_required_points_draw_the_axis_with_end_marks() {
+        let s = sheet(&[CROWN, GROUND]);
+        let o = outline(&s);
+        assert_eq!(o.len(), 3);
+        // Sin mentón: semilongitud 0,03 × 200.
+        assert!((o[1].points[0].x - 94.0).abs() < 1e-9);
+        assert!((o[1].points[1].x - 106.0).abs() < 1e-9);
+        assert!(guides(&o).is_empty());
+    }
+
+    #[test]
+    fn degenerate_axis_draws_only_the_axis_and_what_does_not_depend_on_it() {
+        let s = sheet(&[
+            (Landmark::Crown, 50.0, 50.0),
+            (Landmark::Ground, 50.0, 50.0),
+            (Landmark::Waist, 60.0, 50.0),
+            (Landmark::ShoulderA, 10.0, 10.0),
+            (Landmark::ShoulderB, 30.0, 10.0),
+            (Landmark::Wrist, 30.0, 40.0),
+        ]);
+        let o = outline(&s);
+        // Eje, segmento de hombros y brazo; sin marcas ni guías.
+        assert_eq!(o.len(), 3);
+        assert!(guides(&o).is_empty());
     }
 }
