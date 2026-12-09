@@ -22,9 +22,9 @@ env:
 jobs:
   linux:
     name: Linux (fmt, clippy, tests)
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     steps:
-      - uses: useblacksmith/checkout@v1
+      - uses: actions/checkout@v7
 
       - name: Dependencias de sistema
         run: |
@@ -53,9 +53,9 @@ jobs:
 
   msrv:
     name: Rust mínimo (rust-version)
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     steps:
-      - uses: useblacksmith/checkout@v1
+      - uses: actions/checkout@v7
 
       - name: Dependencias de sistema
         run: |
@@ -74,7 +74,7 @@ jobs:
 
   windows-core:
     name: Windows (medidas-core)
-    runs-on: blacksmith-4vcpu-windows-2025
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
 
