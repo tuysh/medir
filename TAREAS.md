@@ -131,16 +131,18 @@ sus proporciones.
 
 **Interfaz (`medidas-gtk`)**
 
-- [ ] Herramienta en la paleta: icono, atajo `F`.
-- [ ] Modo guiado: el texto de ayuda nombra el punto que toca; botones y
+- [x] Herramienta en la paleta: icono, atajo `F`.
+- [x] Modo guiado: el texto de ayuda nombra el punto que toca; botones y
       teclas para saltar, retroceder y terminar.
-- [ ] Trazos en `shapes.rs`: eje, marcas de nivel, línea de hombros, brazo;
+- [x] Trazos en `shapes.rs`: eje, marcas de nivel, línea de hombros, brazo;
       con tests.
-- [ ] Vista previa del esqueleto mientras se marcan los puntos.
-- [ ] Tiradores: se selecciona y se arrastra cada punto.
-- [ ] Inspector: tabla de la ficha al seleccionarla, actualizada en sitio al
+- [x] Vista previa del esqueleto mientras se marcan los puntos.
+- [x] Tiradores: se selecciona y se arrastra cada punto.
+- [x] Inspector: tabla de la ficha al seleccionarla, actualizada en sitio al
       arrastrar.
-- [ ] Tests de interfaz: flujo completo, saltar puntos, retroceder, deshacer.
+- [x] Tests de interfaz: flujo completo, saltar puntos, retroceder, deshacer.
+- [ ] La barra del modo guiado no se monta sobre los controles de zoom y el
+      panel derecho no cambia de ancho al seleccionar una ficha o una regla.
 
 **Cierre**
 

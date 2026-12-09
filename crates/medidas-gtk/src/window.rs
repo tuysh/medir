@@ -14,11 +14,14 @@ use crate::inspector::{self, Inspector};
 use crate::paint::paint;
 use crate::sidebar::{self, Sidebar};
 use crate::state::{State, Tool};
-use crate::ui::{Header, Toast, Ui};
+use crate::ui::{GuideBar, Header, Toast, Ui};
 
 const CSS: &str = "
 .banner { background: alpha(#ffd60a, 0.25); border-radius: 12px; padding: 8px 12px; margin: 10px; }
 .hint { background: alpha(black, 0.6); color: white; border-radius: 12px; padding: 3px 12px; }
+.guidebar { background: alpha(black, 0.6); border-radius: 10px; padding: 2px; }
+.guidebar button { color: white; min-height: 24px; }
+.guidebar button:disabled { opacity: 0.45; }
 .toast { background: alpha(black, 0.85); color: white; border-radius: 14px; padding: 4px 6px 4px 14px; }
 .toast button { color: #8ec5ff; }
 .warning-text { color: #c98a00; }
@@ -181,15 +184,37 @@ pub fn build(app: &gtk::Application) -> Rc<Ui> {
 
     let hint = gtk::Label::new(None);
     hint.add_css_class("hint");
-    hint.set_halign(gtk::Align::Start);
-    hint.set_valign(gtk::Align::End);
-    hint.set_margin_bottom(10);
-    hint.set_margin_start(10);
+    hint.set_valign(gtk::Align::Center);
     hint.set_wrap(true);
     hint.set_max_width_chars(48);
     hint.set_xalign(0.0);
     hint.set_can_target(false);
-    overlay.add_overlay(&hint);
+    // Barra del modo guiado de la ficha, junto al texto de ayuda.
+    let guide_root = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    guide_root.add_css_class("guidebar");
+    guide_root.set_valign(gtk::Align::Center);
+    guide_root.set_visible(false);
+    let guide_button = |label: &str, tip: &str| {
+        let b = gtk::Button::with_label(label);
+        b.add_css_class("flat");
+        b.set_focus_on_click(false);
+        b.set_tooltip_text(Some(tip));
+        guide_root.append(&b);
+        b
+    };
+    let guide_back = guide_button("Atrás", "Vuelve al punto anterior (Retroceso)");
+    let guide_skip = guide_button("Saltar", "Salta este punto (S)");
+    let guide_finish = guide_button("Terminar", "Crea la ficha con lo marcado (Intro)");
+    let hint_bar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    hint_bar.set_halign(gtk::Align::Start);
+    hint_bar.set_valign(gtk::Align::End);
+    hint_bar.set_margin_bottom(10);
+    hint_bar.set_margin_start(10);
+    // Sin la barra visible, el texto de ayuda deja pasar los clics.
+    hint_bar.set_can_target(false);
+    hint_bar.append(&hint);
+    hint_bar.append(&guide_root);
+    overlay.add_overlay(&hint_bar);
 
     let toast_revealer = gtk::Revealer::new();
     toast_revealer.set_transition_type(gtk::RevealerTransitionType::SlideUp);
@@ -261,6 +286,13 @@ pub fn build(app: &gtk::Application) -> Rc<Ui> {
         palette,
         banner,
         hint,
+        guide: GuideBar {
+            root: guide_root,
+            bar: hint_bar,
+            back: guide_back,
+            skip: guide_skip,
+            finish: guide_finish,
+        },
         toast: Toast {
             revealer: toast_revealer,
             label: toast_label,
@@ -336,6 +368,22 @@ fn connect(
     a("zoom-in", |u| u.zoom_step(1.25));
     a("zoom-out", |u| u.zoom_step(0.8));
     a("quit", |u| u.window.close());
+
+    ui.guide.back.connect_clicked(glib::clone!(
+        #[weak]
+        ui,
+        move |_| ui.sheet_back()
+    ));
+    ui.guide.skip.connect_clicked(glib::clone!(
+        #[weak]
+        ui,
+        move |_| ui.sheet_skip()
+    ));
+    ui.guide.finish.connect_clicked(glib::clone!(
+        #[weak]
+        ui,
+        move |_| ui.sheet_finish()
+    ));
 
     undo.connect_clicked(glib::clone!(
         #[weak]
@@ -506,6 +554,8 @@ fn on_key(ui: &Rc<Ui>, key: gdk::Key, mods: gdk::ModifierType) -> glib::Propagat
     }
     match key {
         gdk::Key::Escape => ui.cancel(),
+        // Con una ficha en curso, Retroceso vuelve al punto anterior.
+        gdk::Key::BackSpace if sheet_in_progress(ui) => ui.sheet_back(),
         gdk::Key::Delete | gdk::Key::BackSpace | gdk::Key::KP_Delete => ui.delete_selection(),
         gdk::Key::Return | gdk::Key::KP_Enter => ui.finish_path(),
         gdk::Key::plus | gdk::Key::equal | gdk::Key::KP_Add => ui.zoom_step(1.25),
@@ -516,6 +566,9 @@ fn on_key(ui: &Rc<Ui>, key: gdk::Key, mods: gdk::ModifierType) -> glib::Propagat
                 ui.refresh_chrome();
             }
         }
+        other if matches!(other.to_unicode(), Some('s' | 'S')) && sheet_in_progress(ui) => {
+            ui.sheet_skip();
+        }
         other => {
             let Some(tool) = other.to_unicode().and_then(Tool::from_key) else {
                 return Proceed;
@@ -524,4 +577,10 @@ fn on_key(ui: &Rc<Ui>, key: gdk::Key, mods: gdk::ModifierType) -> glib::Propagat
         }
     }
     Stop
+}
+
+/// Herramienta ficha activa con algo ya marcado o saltado.
+fn sheet_in_progress(ui: &Rc<Ui>) -> bool {
+    let st = ui.state.borrow();
+    st.tool.is_sheet() && !st.sheet.is_empty()
 }

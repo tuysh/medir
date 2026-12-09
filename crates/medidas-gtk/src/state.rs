@@ -8,6 +8,7 @@ use medidas_core::{Editor, ImageId, MeasurementId, Point, ReferenceImage, ToolIn
 
 use crate::hit::{Owner, Target};
 use crate::paint::Raster;
+use crate::sheet_guide::SheetProgress;
 use crate::view::{Click, View};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,7 +30,6 @@ impl Tool {
         Tool::Measure(ToolKind::Width),
         Tool::Measure(ToolKind::Rectangle),
         Tool::Measure(ToolKind::HeadRuler),
-        // TODO(ficha, UI): modo guiado. De momento no coloca puntos.
         Tool::Measure(ToolKind::Sheet),
         Tool::Measure(ToolKind::Ratio),
     ];
@@ -71,11 +71,21 @@ impl Tool {
             Tool::Calibrate => Some((2, usize::MAX)),
             Tool::Measure(k) => match k.input() {
                 ToolInput::Points { min, max } => Some((min, max)),
-                // TODO(ficha, UI): la ficha no coloca puntos por la vía
-                // genérica (`place_point` sale sin hacer nada con `None`).
+                // La proporción elige medidas y la ficha tiene su propio
+                // flujo guiado ([`Tool::is_sheet`]): ninguna usa `pending`.
                 ToolInput::TwoMeasurements | ToolInput::Landmarks => None,
             },
         }
+    }
+
+    /// Modo guiado de la ficha del personaje.
+    pub fn is_sheet(self) -> bool {
+        self == Tool::Measure(ToolKind::Sheet)
+    }
+
+    /// Se hacen clics que colocan puntos sobre la imagen (lupa y cruz).
+    pub fn places_points(self) -> bool {
+        self.points().is_some() || self.is_sheet()
     }
 
     /// Se coloca punto a punto y se termina con doble clic o Intro.
@@ -122,6 +132,8 @@ pub struct State {
     pub selection: Option<Owner>,
     /// Puntos ya colocados de la medida o calibración en curso.
     pub pending: Vec<Point>,
+    /// Puntos ya resueltos de la ficha guiada en curso.
+    pub sheet: SheetProgress,
     /// Primera medida elegida para una proporción.
     pub ratio_first: Option<MeasurementId>,
     pub view: View,
@@ -155,6 +167,7 @@ impl State {
             tool: Tool::Select,
             selection: None,
             pending: Vec::new(),
+            sheet: SheetProgress::default(),
             ratio_first: None,
             view: View::default(),
             fit_pending: false,
@@ -191,7 +204,7 @@ impl State {
             && match self.drag {
                 Drag::Pan { .. } => false,
                 Drag::Handle { .. } => true,
-                Drag::None | Drag::Place => self.tool.points().is_some() && !self.space_down,
+                Drag::None | Drag::Place => self.tool.places_points() && !self.space_down,
             }
     }
 }
@@ -216,6 +229,10 @@ mod tests {
         assert_eq!(Tool::Measure(ToolKind::Angle).points(), Some((3, 3)));
         assert!(Tool::Measure(ToolKind::Polyline).is_open_path());
         assert!(Tool::Calibrate.is_open_path());
+        assert!(Tool::Measure(ToolKind::Sheet).is_sheet());
+        assert!(Tool::Measure(ToolKind::Sheet).places_points());
+        assert!(!Tool::Measure(ToolKind::Ratio).places_points());
+        assert!(!Tool::Measure(ToolKind::Sheet).is_open_path());
         assert!(!Tool::Measure(ToolKind::Distance).is_open_path());
     }
 }
@@ -231,6 +248,9 @@ mod loupe_tests {
         assert!(!st.loupe_visible(), "con Seleccionar no hay lupa");
         st.tool = Tool::Measure(ToolKind::Distance);
         assert!(st.loupe_visible());
+        st.tool = Tool::Measure(ToolKind::Sheet);
+        assert!(st.loupe_visible(), "la ficha también muestra la lupa");
+        st.tool = Tool::Measure(ToolKind::Distance);
         st.space_down = true;
         assert!(!st.loupe_visible());
         st.drag = Drag::Pan {

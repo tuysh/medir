@@ -1167,3 +1167,170 @@ fn gui_calibration_popover_survives_growing() {
     popover.popdown();
     pump();
 }
+
+// ----- Ficha guiada del personaje -----
+
+fn sheet_landmarks(ui: &Ui) -> Vec<medidas_core::Landmark> {
+    let st = ui.state.borrow();
+    let m = &st.active_image().unwrap().measurements()[0];
+    match m.shape() {
+        Shape::Sheet(s) => s.landmarks().collect(),
+        other => panic!("no es una ficha: {other:?}"),
+    }
+}
+
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
+fn gui_sheet_guided_flow_and_undo() {
+    use medidas_core::Landmark;
+    let (_app, ui, dir) = setup();
+    ui.import_paths(vec![png(&dir, "a.png", 200, 300)]);
+    ui.set_tool(Tool::Measure(ToolKind::Sheet));
+    assert!(
+        ui.guide.root.is_visible(),
+        "faltan los botones del modo guiado"
+    );
+    assert!(!ui.guide.finish.is_sensitive());
+    let mut hints = vec![ui.hint.text().to_string()];
+    ui.canvas_click(50.0, 20.0, 0);
+    hints.push(ui.hint.text().to_string());
+    assert!(!ui.guide.finish.is_sensitive(), "falta el suelo");
+    ui.canvas_click(50.0, 260.0, 1000);
+    hints.push(ui.hint.text().to_string());
+    assert!(ui.guide.finish.is_sensitive());
+    ui.canvas_click(50.0, 50.0, 2000);
+    assert!(ui.guide.skip.is_sensitive());
+    // Un hombro y el otro: se saltan; codo y muñeca se saltan solos.
+    ui.guide.skip.emit_clicked();
+    hints.push(ui.hint.text().to_string());
+    ui.guide.skip.emit_clicked();
+    hints.push(ui.hint.text().to_string());
+    assert!(
+        hints.last().unwrap().contains("la cintura"),
+        "tras saltar los hombros toca la cintura: «{}»",
+        hints.last().unwrap()
+    );
+    ui.canvas_click(50.0, 140.0, 3000);
+    assert!(ui.state.borrow().sheet.next() == Some(Landmark::Crotch));
+    ui.guide.back.emit_clicked();
+    assert!(ui.state.borrow().sheet.next() == Some(Landmark::Waist));
+    ui.canvas_click(55.0, 150.0, 4000);
+    assert_eq!(measurements(&ui), 0);
+    ui.guide.finish.emit_clicked();
+    pump();
+
+    assert_eq!(measurements(&ui), 1);
+    assert_eq!(
+        sheet_landmarks(&ui),
+        [
+            Landmark::Crown,
+            Landmark::Ground,
+            Landmark::Chin,
+            Landmark::Waist
+        ]
+    );
+    {
+        let st = ui.state.borrow();
+        let m = &st.active_image().unwrap().measurements()[0];
+        assert_eq!(st.selection, Some(Owner::Measurement(m.id())));
+        assert_eq!(st.tool, Tool::Select);
+        assert!(st.sheet.is_empty());
+    }
+    assert!(!ui.guide.root.is_visible());
+    for needle in ["marca el otro hombro", "marca la cintura"] {
+        assert!(
+            hints.iter().any(|h| h.contains(needle)),
+            "el texto de ayuda nunca dijo «{needle}»: {hints:?}"
+        );
+    }
+    assert!(hints[0].starts_with("Ficha · 1 de 10: marca la coronilla"));
+    let grid = find::<gtk::Grid>(&ui.inspector.sel_box, |_| true).expect("sin tabla");
+    let stature = grid
+        .child_at(1, 0)
+        .and_downcast::<gtk::Label>()
+        .expect("sin valor de estatura");
+    assert_ne!(stature.text(), "—");
+    assert!(
+        find::<gtk::Label>(&grid, |l| l.text() == "Estatura").is_some(),
+        "la tabla no tiene la fila de estatura"
+    );
+    // Valor ausente: la fila de brazo (sin codo ni muñeca).
+    let rows = medidas_core::SheetReading::ROWS as i32;
+    assert!(grid.child_at(1, rows - 1).is_some());
+
+    ui.undo();
+    assert_eq!(measurements(&ui), 0);
+}
+
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
+fn gui_sheet_all_points_creates_it() {
+    let (_app, ui, dir) = setup();
+    ui.import_paths(vec![png(&dir, "a.png", 200, 300)]);
+    ui.set_tool(Tool::Measure(ToolKind::Sheet));
+    let pts = [
+        (50.0, 10.0),
+        (50.0, 280.0),
+        (50.0, 40.0),
+        (30.0, 60.0),
+        (70.0, 60.0),
+        (80.0, 90.0),
+        (85.0, 120.0),
+        (50.0, 130.0),
+        (50.0, 150.0),
+        (50.0, 200.0),
+    ];
+    for (i, (x, y)) in pts.iter().enumerate() {
+        assert_eq!(measurements(&ui), 0, "se creó antes del punto {i}");
+        ui.canvas_click(*x, *y, i as u32 * 1000);
+    }
+    assert_eq!(measurements(&ui), 1);
+    assert_eq!(sheet_landmarks(&ui).len(), 10);
+    assert_eq!(ui.state.borrow().tool, Tool::Select);
+    assert!(ui.state.borrow().sheet.is_empty());
+    ui.undo();
+    assert_eq!(measurements(&ui), 0);
+}
+
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
+fn gui_sheet_keys() {
+    use medidas_core::Landmark;
+    let (_app, ui, dir) = setup();
+    ui.import_paths(vec![png(&dir, "a.png", 200, 300)]);
+    pump();
+    let keys = key_controller(&ui);
+    assert!(press_key(&keys, gdk::Key::f));
+    assert!(ui.state.borrow().tool.is_sheet());
+    // Sin nada marcado, `s` y Retroceso no hacen nada especial.
+    press_key(&keys, gdk::Key::s);
+    assert!(ui.state.borrow().sheet.is_empty());
+    assert!(ui.state.borrow().tool.is_sheet());
+    ui.canvas_click(50.0, 20.0, 0);
+    ui.canvas_click(50.0, 260.0, 1000);
+    ui.canvas_click(50.0, 50.0, 2000);
+    // `s` salta el hombro; Retroceso vuelve atrás.
+    assert!(press_key(&keys, gdk::Key::s));
+    assert_eq!(ui.state.borrow().sheet.next(), Some(Landmark::ShoulderB));
+    assert!(press_key(&keys, gdk::Key::BackSpace));
+    assert_eq!(ui.state.borrow().sheet.next(), Some(Landmark::ShoulderA));
+    // Retroceso no borra la selección ni nada del documento.
+    assert_eq!(measurements(&ui), 0);
+    // Intro termina.
+    assert!(press_key(&keys, gdk::Key::Return));
+    assert_eq!(measurements(&ui), 1);
+    assert_eq!(
+        sheet_landmarks(&ui),
+        [Landmark::Crown, Landmark::Ground, Landmark::Chin]
+    );
+    assert_eq!(ui.state.borrow().tool, Tool::Select);
+    // Esc descarta la ficha en curso (y la herramienta sigue activa).
+    ui.undo();
+    assert!(press_key(&keys, gdk::Key::f));
+    ui.canvas_click(50.0, 20.0, 5000);
+    assert!(!ui.state.borrow().sheet.is_empty());
+    assert!(press_key(&keys, gdk::Key::Escape));
+    assert!(ui.state.borrow().sheet.is_empty());
+    assert!(ui.state.borrow().tool.is_sheet());
+    assert_eq!(measurements(&ui), 0);
+}

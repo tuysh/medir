@@ -4,7 +4,7 @@ use std::f64::consts::PI;
 
 use gtk::prelude::*;
 use gtk::{cairo, gdk, glib, graphene, pango};
-use medidas_core::{ImageId, Point};
+use medidas_core::{ImageId, Point, Shape, Sheet};
 
 use crate::hit::Owner;
 use crate::shapes::{label_anchor, outline};
@@ -391,6 +391,27 @@ fn draw_overlays(st: &State, cr: &cairo::Context, labels: &mut Vec<Label>) {
             handle(cr, p, PENDING, true);
         }
     }
+    // Ficha guiada en curso: con solo la coronilla, una línea elástica hasta
+    // el cursor; con coronilla y suelo, el esqueleto de lo marcado.
+    if !st.sheet.is_empty() {
+        let pairs = st.sheet.pairs();
+        match Sheet::new(&pairs) {
+            Ok(sheet) => {
+                for stroke in outline(&Shape::Sheet(sheet)) {
+                    stroke_path(cr, &screen(&stroke.points), false, PENDING, 2.0, true);
+                }
+            }
+            Err(_) => {
+                if let (Some((_, crown)), Some(c)) = (pairs.first(), st.cursor) {
+                    let pts = [view.to_screen(*crown), c];
+                    stroke_path(cr, &pts, false, PENDING, 2.0, true);
+                }
+            }
+        }
+        for (_, p) in &pairs {
+            handle(cr, view.to_screen(*p), PENDING, true);
+        }
+    }
     // Primera medida elegida para una proporción.
     if let Some(first) = st.ratio_first.and_then(|id| img.measurement(id)) {
         for stroke in outline(first.shape()) {
@@ -538,7 +559,7 @@ fn loupe_extent(cursor: (f64, f64), (w, h): (f64, f64)) -> (f64, f64, f64, f64) 
 pub fn cursor_name(tool: Tool, space_down: bool) -> &'static str {
     if space_down {
         "grab"
-    } else if tool.points().is_some() {
+    } else if tool.places_points() {
         "crosshair"
     } else if tool == Tool::Select {
         "default"

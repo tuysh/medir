@@ -10,7 +10,7 @@ use std::rc::Rc;
 
 use gtk::glib;
 use gtk::prelude::*;
-use medidas_core::{Canon, MeasurementId, ReferenceId, Shape, Unit};
+use medidas_core::{Canon, MeasurementId, Reading, ReferenceId, Shape, Unit};
 
 use crate::hit::Owner;
 use crate::icons::{icon_button, Icon};
@@ -50,6 +50,17 @@ fn note(text: &str) -> gtk::Label {
     l.set_wrap(true);
     l.set_xalign(0.0);
     l
+}
+
+/// Qué panel de acciones lleva la medida seleccionada.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Panel {
+    /// Longitud: definir unidad (si es un segmento recto) y estimar.
+    Length {
+        segment: bool,
+    },
+    HeadRuler,
+    Sheet,
 }
 
 fn set_text_if_changed(label: &gtk::Label, text: &str) {
@@ -414,6 +425,11 @@ impl Ui {
     /// Actualiza en sitio el valor (y, con `names`, el nombre) de cada fila
     /// de medidas. Es lo único que se toca del panel durante un arrastre.
     pub fn update_measurement_texts(&self, names: bool) {
+        self.update_measurement_rows(names);
+        self.update_sheet_panel();
+    }
+
+    fn update_measurement_rows(&self, names: bool) {
         let list = &self.inspector.meas_list;
         let focus = GtkWindowExt::focus(&self.window);
         let st = self.state.borrow();
@@ -628,33 +644,41 @@ impl Ui {
     fn update_selected_panel(self: &Rc<Self>, rebuild: bool) {
         let insp = &self.inspector;
         let sel_box = &insp.sel_box;
-        // (id, nombre, ¿admite definir unidad?, ¿es regla de cabezas?)
         let selected = {
             let st = self.state.borrow();
             match (st.selection, st.active_image()) {
                 (Some(Owner::Measurement(id)), Some(img)) => {
                     img.measurement(id).and_then(|m| match m.shape() {
-                        Shape::HeadRuler(_) => Some((id, m.name().to_owned(), false, true)),
-                        s if is_length(s) => {
-                            Some((id, m.name().to_owned(), unit_segment(s).is_some(), false))
-                        }
+                        Shape::HeadRuler(_) => Some((id, m.name().to_owned(), Panel::HeadRuler)),
+                        Shape::Sheet(_) => Some((id, m.name().to_owned(), Panel::Sheet)),
+                        s if is_length(s) => Some((
+                            id,
+                            m.name().to_owned(),
+                            Panel::Length {
+                                segment: unit_segment(s).is_some(),
+                            },
+                        )),
                         _ => None,
                     })
                 }
                 _ => None,
             }
         };
-        let key = selected.as_ref().map(|(id, _, seg, _)| (*id, *seg));
+        let key = selected
+            .as_ref()
+            .map(|(id, _, panel)| (*id, matches!(panel, Panel::Length { segment: true })));
         if !rebuild && key == insp.sel_key.get() {
-            if let (Some((id, name, _, head_ruler)), Some(title)) = (
+            if let (Some((id, name, panel)), Some(title)) = (
                 &selected,
                 sel_box.first_child().and_downcast::<gtk::Label>(),
             ) {
                 set_text_if_changed(&title, &format!("«{name}»"));
-                if *head_ruler {
+                if *panel == Panel::HeadRuler {
                     if let Some(label) = sel_box.last_child().and_downcast::<gtk::Label>() {
                         self.update_canon_label(*id, &label);
                     }
+                } else if *panel == Panel::Sheet {
+                    self.update_sheet_panel();
                 } else if let Some((canon_drop, result)) = estimate_widgets(sel_box) {
                     // El resultado de «Estimar» sigue a la medida (edición,
                     // calibración, unidad, deshacer…).
@@ -670,12 +694,32 @@ impl Ui {
         while let Some(child) = sel_box.first_child() {
             sel_box.remove(&child);
         }
-        let Some((id, name, segment, head_ruler)) = selected else {
+        let Some((id, name, panel)) = selected else {
             return;
         };
         sel_box.append(&heading(&format!("«{name}»")));
 
-        if head_ruler {
+        if panel == Panel::Sheet {
+            // Título, canon más parecido, aviso de error y tabla (la
+            // tabla se actualiza en sitio, ver `update_sheet_panel`).
+            let canon = gtk::Label::new(None);
+            canon.set_wrap(true);
+            canon.set_xalign(0.0);
+            canon.set_selectable(true);
+            let error = note("");
+            error.set_visible(false);
+            let grid = gtk::Grid::new();
+            grid.set_column_spacing(12);
+            grid.set_row_spacing(3);
+            sel_box.append(&canon);
+            sel_box.append(&error);
+            sel_box.append(&grid);
+            self.update_sheet_panel();
+            return;
+        }
+        let segment = matches!(panel, Panel::Length { segment: true });
+
+        if panel == Panel::HeadRuler {
             let label = gtk::Label::new(None);
             label.set_wrap(true);
             label.set_xalign(0.0);
@@ -747,8 +791,90 @@ impl Ui {
         ));
     }
 
+    /// Pone al día el panel de la ficha seleccionada, en sitio: la línea
+    /// «Canon más parecido» y los valores de la tabla. La tabla se crea una
+    /// vez con las filas de la lectura; solo se vuelve a crear si la ficha
+    /// pasa por una posición que no se puede evaluar (eje nulo).
+    fn update_sheet_panel(&self) {
+        let sel_box = &self.inspector.sel_box;
+        let Some(id) = ({
+            let st = self.state.borrow();
+            match (st.selection, st.active_image()) {
+                (Some(Owner::Measurement(id)), Some(img)) => img
+                    .measurement(id)
+                    .is_some_and(|m| matches!(m.shape(), Shape::Sheet(_)))
+                    .then_some(id),
+                _ => None,
+            }
+        }) else {
+            return;
+        };
+        if self.inspector.sel_key.get().map(|k| k.0) != Some(id) {
+            return;
+        }
+        let (Some(canon), Some(error), Some(grid)) = (
+            sel_box
+                .first_child()
+                .and_then(|t| t.next_sibling())
+                .and_downcast::<gtk::Label>(),
+            sel_box
+                .first_child()
+                .and_then(|t| t.next_sibling())
+                .and_then(|t| t.next_sibling())
+                .and_downcast::<gtk::Label>(),
+            sel_box.last_child().and_downcast::<gtk::Grid>(),
+        ) else {
+            return;
+        };
+        self.update_canon_label(id, &canon);
+        let st = self.state.borrow();
+        let reading = st
+            .active
+            .ok_or(medidas_core::DomainError::UnknownMeasurement(id))
+            .and_then(|img| st.editor.document().evaluate(img, id));
+        match reading {
+            Ok(Reading::Sheet(r)) => {
+                error.set_visible(false);
+                let rows = r.rows();
+                if grid.first_child().is_none() {
+                    for (i, (name, _)) in rows.iter().enumerate() {
+                        let label = gtk::Label::new(Some(name));
+                        label.add_css_class("dim-label");
+                        label.set_xalign(0.0);
+                        label.set_wrap(true);
+                        label.set_max_width_chars(18);
+                        let text = gtk::Label::new(None);
+                        text.set_xalign(0.0);
+                        text.set_hexpand(true);
+                        text.set_wrap(true);
+                        text.set_max_width_chars(24);
+                        grid.attach(&label, 0, i as i32, 1, 1);
+                        grid.attach(&text, 1, i as i32, 1, 1);
+                    }
+                }
+                for (i, (_, value)) in rows.iter().enumerate() {
+                    let text = value.map_or_else(|| "—".to_owned(), |v| v.to_string());
+                    if let Some(l) = grid.child_at(1, i as i32).and_downcast::<gtk::Label>() {
+                        set_text_if_changed(&l, &text);
+                    }
+                }
+            }
+            other => {
+                while let Some(child) = grid.first_child() {
+                    grid.remove(&child);
+                }
+                let msg = match other {
+                    Err(e) => format!("No se puede calcular la ficha: {e}"),
+                    Ok(_) => String::new(),
+                };
+                set_text_if_changed(&error, &msg);
+                error.set_visible(true);
+            }
+        }
+    }
+
     /// Pone al día la línea «Canon más parecido» de una regla de cabezas
-    /// (vacía y oculta si la regla es degenerada).
+    /// o de una ficha (vacía y oculta si no es calculable).
     fn update_canon_label(&self, id: MeasurementId, label: &gtk::Label) {
         let text = {
             let st = self.state.borrow();
@@ -756,6 +882,10 @@ impl Ui {
                 .and_then(|i| i.measurement(id))
                 .and_then(|m| match m.shape() {
                     Shape::HeadRuler(r) => r.heads().ok(),
+                    Shape::Sheet(_) => match st.editor.document().evaluate(st.active?, id) {
+                        Ok(Reading::Sheet(r)) => r.heads.map(|e| e.value),
+                        _ => None,
+                    },
                     _ => None,
                 })
                 .map(|heads| {
