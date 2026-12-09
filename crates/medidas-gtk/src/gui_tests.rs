@@ -1377,3 +1377,85 @@ fn gui_inspector_width_is_stable_with_sheet_and_head_ruler() {
     assert!(find::<gtk::Grid>(&ui.inspector.sel_box, |_| true).is_some());
     assert_eq!(width(&ui), before, "cambió con la ficha");
 }
+
+/// Verificador: con la ficha activa, un clic sobre el texto de ayuda (no
+/// sobre los botones) debe seguir llegando al lienzo, como con las demás
+/// herramientas.
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
+fn gui_sheet_hint_lets_clicks_through_to_canvas() {
+    let (_app, ui, dir) = setup();
+    ui.window.set_default_size(1280, 800);
+    ui.import_paths(vec![png(&dir, "a.png", 400, 600)]);
+    pump();
+    let picked_at_hint = |ui: &Ui| {
+        let (w, h) = (ui.hint.width() as f32, ui.hint.height() as f32);
+        assert!(w > 0.0 && h > 0.0, "texto de ayuda sin tamaño");
+        let p = ui
+            .hint
+            .compute_point(&ui.window, &gtk::graphene::Point::new(w / 2.0, h / 2.0))
+            .unwrap();
+        ui.window
+            .pick(f64::from(p.x()), f64::from(p.y()), gtk::PickFlags::DEFAULT)
+            .map(|w| w.type_().name().to_owned())
+    };
+    ui.set_tool(Tool::Measure(ToolKind::Distance));
+    pump();
+    let distance = picked_at_hint(&ui);
+    ui.set_tool(Tool::Measure(ToolKind::Sheet));
+    pump();
+    let sheet = picked_at_hint(&ui);
+    assert_eq!(
+        sheet, distance,
+        "con la ficha el texto de ayuda se traga el clic (distancia: {distance:?}, ficha: {sheet:?})"
+    );
+
+    // Los botones aceptan clics en su centro; justo a la derecha de
+    // «Terminar», dentro de la altura de la fila, el clic cae en el lienzo.
+    // Con coronilla y suelo marcados los tres botones están activos.
+    ui.canvas_click(50.0, 20.0, 0);
+    ui.canvas_click(50.0, 260.0, 1000);
+    pump();
+    let pick_in = |w: &gtk::Widget, x: f32, y: f32| {
+        let p = w
+            .compute_point(&ui.window, &gtk::graphene::Point::new(x, y))
+            .unwrap();
+        ui.window
+            .pick(f64::from(p.x()), f64::from(p.y()), gtk::PickFlags::DEFAULT)
+    };
+    for b in [&ui.guide.back, &ui.guide.skip, &ui.guide.finish] {
+        let (w, h) = (b.width() as f32, b.height() as f32);
+        assert!(w > 0.0, "botón sin tamaño");
+        let hit = pick_in(b.upcast_ref(), w / 2.0, h / 2.0).expect("nada bajo el botón");
+        assert!(
+            hit == *b.upcast_ref::<gtk::Widget>() || hit.is_ancestor(b),
+            "el centro de un botón no cae en él: {:?}",
+            hit.type_().name()
+        );
+    }
+    let finish = ui.guide.finish.clone();
+    let bounds = finish.compute_bounds(&finish).unwrap();
+    let (w, h) = (bounds.width(), bounds.height());
+    for x in [w + 12.0, w + 60.0] {
+        let hit = pick_in(finish.upcast_ref(), x, h / 2.0).expect("nada a la derecha");
+        assert_eq!(
+            hit,
+            *ui.canvas.upcast_ref::<gtk::Widget>(),
+            "a la derecha de «Terminar» el clic no llega al lienzo: {:?}",
+            hit.type_().name()
+        );
+    }
+}
+
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
+fn gui_sheet_ignores_repeated_click() {
+    let (_app, ui, dir) = setup();
+    ui.import_paths(vec![png(&dir, "a.png", 200, 300)]);
+    ui.set_tool(Tool::Measure(ToolKind::Sheet));
+    ui.canvas_click(50.0, 20.0, 0);
+    ui.canvas_click(51.0, 21.0, 100);
+    assert_eq!(ui.state.borrow().sheet.pairs().len(), 1, "doble clic");
+    ui.canvas_click(50.0, 260.0, 3000);
+    assert_eq!(ui.state.borrow().sheet.pairs().len(), 2);
+}

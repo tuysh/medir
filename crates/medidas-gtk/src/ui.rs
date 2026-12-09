@@ -56,9 +56,6 @@ pub struct Header {
 /// Botones del modo guiado de la ficha (visibles solo con esa herramienta).
 pub struct GuideBar {
     pub root: gtk::Box,
-    /// Contenedor del texto de ayuda y de la barra: solo captura clics
-    /// mientras la barra se ve.
-    pub bar: gtk::Box,
     pub back: gtk::Button,
     pub skip: gtk::Button,
     pub finish: gtk::Button,
@@ -247,7 +244,6 @@ impl Ui {
         self.hint.set_text(&c.hint);
         let (back, skip, finish) = c.guide.unwrap_or_default();
         self.guide.root.set_visible(c.guide.is_some());
-        self.guide.bar.set_can_target(c.guide.is_some());
         self.guide.back.set_sensitive(back);
         self.guide.skip.set_sensitive(skip);
         self.guide.finish.set_sensitive(finish);
@@ -458,6 +454,16 @@ impl Ui {
             }
             let Some(img) = st.active_image() else { return };
             let (w, h) = (img.width(), img.height());
+            // Un clic sobre el último punto marcado no añade uno repetido.
+            let near_last = st
+                .sheet
+                .pairs()
+                .last()
+                .map(|(_, p)| st.view.to_screen(*p))
+                .is_some_and(|(px, py)| (px - x).hypot(py - y) < 3.0);
+            if near_last {
+                return;
+            }
             let p = clamp_to_image(st.view.to_image(x, y), w, h);
             st.sheet.mark(p);
             st.sheet.is_complete()

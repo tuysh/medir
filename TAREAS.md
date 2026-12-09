@@ -20,7 +20,7 @@ sesiones y para ver de un vistazo qué falta.
 | # | Función | Estado | PR |
 |---|---------|--------|----|
 | 1 | Regla de cabezas | Hecha | #3 |
-| 2 | Ficha guiada del personaje | En curso | — |
+| 2 | Ficha guiada del personaje | En revisión | #4 |
 | 3 | Altura con y sin extras | Pendiente | — |
 | 4 | Contorno estimado (busto, cintura, cadera) | Pendiente | — |
 | 5 | Comparativa entre personajes | Pendiente | — |
@@ -143,12 +143,15 @@ sus proporciones.
 - [x] Tests de interfaz: flujo completo, saltar puntos, retroceder, deshacer.
 - [x] La barra del modo guiado no se monta sobre los controles de zoom y el
       panel derecho no cambia de ancho al seleccionar una ficha o una regla.
+- [x] El texto de ayuda y el espacio junto a los botones dejan pasar los
+      clics al lienzo; un clic repetido en el mismo sitio no marca otro punto.
 
 **Cierre**
 
-- [ ] Verificación independiente (verificador).
-- [ ] `CLAUDE.md` al día (herramientas, versión del formato).
-- [ ] Pull request abierto.
+- [x] Verificación independiente (verificador): apta; sus observaciones
+      están aplicadas.
+- [x] `CLAUDE.md` al día (herramientas, versión del formato).
+- [x] Pull request abierto.
 
 ## 3. Altura con y sin extras
 

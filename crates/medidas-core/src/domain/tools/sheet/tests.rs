@@ -524,3 +524,20 @@ fn shape_integration() {
         Err(DomainError::MissingLandmark(Ground))
     );
 }
+
+/// Verificador: la ficha no agranda `Shape` (vive en el documento y en el
+/// historial) y la lectura sigue siendo de tamaño acotado en la pila.
+#[test]
+fn shape_and_sheet_stay_small() {
+    use crate::domain::{Reading, SheetReading};
+    let shape = std::mem::size_of::<Shape>();
+    let sheet = std::mem::size_of::<Sheet>();
+    let raw = std::mem::size_of::<RawReading>();
+    let reading = std::mem::size_of::<Reading<'static>>();
+    let sheet_reading = std::mem::size_of::<SheetReading<'static>>();
+    eprintln!(
+        "Shape={shape} Sheet={sheet} RawReading={raw} Reading={reading} SheetReading={sheet_reading}"
+    );
+    assert!(sheet <= std::mem::size_of::<HeadRuler>());
+    assert!(shape <= 56, "Shape creció: {shape}");
+}

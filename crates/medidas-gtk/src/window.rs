@@ -16,6 +16,9 @@ use crate::sidebar::{self, Sidebar};
 use crate::state::{State, Tool};
 use crate::ui::{GuideBar, Header, Toast, Ui};
 
+/// Margen del texto de ayuda y de la barra del modo guiado.
+const HINT_MARGIN: i32 = 10;
+
 const CSS: &str = "
 .banner { background: alpha(#ffd60a, 0.25); border-radius: 12px; padding: 8px 12px; margin: 10px; }
 .hint { background: alpha(black, 0.6); color: white; border-radius: 12px; padding: 3px 12px; }
@@ -184,14 +187,12 @@ pub fn build(app: &gtk::Application) -> Rc<Ui> {
 
     let hint = gtk::Label::new(None);
     hint.add_css_class("hint");
-    hint.set_wrap(true);
     hint.set_max_width_chars(48);
     hint.set_xalign(0.0);
     hint.set_can_target(false);
     // Barra del modo guiado de la ficha, junto al texto de ayuda.
     let guide_root = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     guide_root.add_css_class("guidebar");
-    guide_root.set_valign(gtk::Align::Center);
     guide_root.set_visible(false);
     let guide_button = |label: &str, tip: &str| {
         let b = gtk::Button::with_label(label);
@@ -204,21 +205,42 @@ pub fn build(app: &gtk::Application) -> Rc<Ui> {
     let guide_back = guide_button("Atrás", "Vuelve al punto anterior (Retroceso)");
     let guide_skip = guide_button("Saltar", "Salta este punto (S)");
     let guide_finish = guide_button("Terminar", "Crea la ficha con lo marcado (Intro)");
-    let hint_bar = gtk::Box::new(gtk::Orientation::Vertical, 6);
-    hint_bar.set_halign(gtk::Align::Start);
-    hint_bar.set_valign(gtk::Align::End);
-    hint_bar.set_margin_bottom(10);
-    hint_bar.set_margin_start(10);
-    // Nunca llega a la barra de zoom (abajo a la derecha, ~220 px).
-    hint_bar.set_margin_end(230);
-    hint.set_halign(gtk::Align::Start);
+    // El texto de ayuda es hijo propio del overlay y nunca acepta clics;
+    // una sola línea con elipsis (alto fijo) y sin llegar a la barra de zoom
+    // (abajo a la derecha, ~220 px).
+    hint.set_wrap(false);
     hint.set_ellipsize(pango::EllipsizeMode::End);
-    guide_root.set_halign(gtk::Align::Start);
-    // Sin la barra visible, el texto de ayuda deja pasar los clics.
-    hint_bar.set_can_target(false);
-    hint_bar.append(&guide_root);
-    hint_bar.append(&hint);
-    overlay.add_overlay(&hint_bar);
+    hint.set_halign(gtk::Align::Start);
+    hint.set_valign(gtk::Align::End);
+    hint.set_margin_bottom(HINT_MARGIN);
+    hint.set_margin_start(HINT_MARGIN);
+    hint.set_margin_end(230);
+    overlay.add_overlay(&hint);
+    // La fila de botones es otro hijo, justo encima del texto; solo los
+    // botones (y su píldora) aceptan clics, el resto pasa al lienzo.
+    overlay.add_overlay(&guide_root);
+    overlay.connect_get_child_position(glib::clone!(
+        #[weak]
+        guide_root,
+        #[weak]
+        hint,
+        #[upgrade_or]
+        None,
+        move |overlay, child| {
+            if child != guide_root.upcast_ref::<gtk::Widget>() {
+                return None;
+            }
+            let (_, bar) = guide_root.preferred_size();
+            let (_, text) = hint.preferred_size();
+            let y = overlay.height() - HINT_MARGIN - text.height() - 6 - bar.height();
+            Some(gtk::gdk::Rectangle::new(
+                HINT_MARGIN,
+                y.max(0),
+                bar.width(),
+                bar.height(),
+            ))
+        }
+    ));
 
     let toast_revealer = gtk::Revealer::new();
     toast_revealer.set_transition_type(gtk::RevealerTransitionType::SlideUp);
@@ -292,7 +314,6 @@ pub fn build(app: &gtk::Application) -> Rc<Ui> {
         hint,
         guide: GuideBar {
             root: guide_root,
-            bar: hint_bar,
             back: guide_back,
             skip: guide_skip,
             finish: guide_finish,
