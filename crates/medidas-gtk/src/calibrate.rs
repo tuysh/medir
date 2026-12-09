@@ -9,6 +9,7 @@ use gtk::{gdk, glib};
 use medidas_core::presets::{average_adult_stature, presets_in};
 use medidas_core::{LengthUnit, Point, Preset, PresetFamily, RealLength, ReferenceSource, Unit};
 
+use crate::dropdown;
 use crate::hit::Owner;
 use crate::state::Tool;
 use crate::ui::Ui;
@@ -205,7 +206,7 @@ pub fn show(ui: &Rc<Ui>, path: Vec<Point>, by_click: bool) {
         preset_drop.connect_selected_notify(move |_| update(false));
     }
     for drop in [&kind_drop, &preset_drop, &unit_drop] {
-        release_pointer_when_list_closes(drop);
+        dropdown::release_pointer_when_list_closes(drop);
     }
 
     // Aceptar.
@@ -420,42 +421,6 @@ pub fn show(ui: &Rc<Ui>, path: Vec<Point>, by_click: bool) {
         }
     ));
     popover.popup();
-}
-
-/// Rodeo para un fallo de GTK 4.14 con un desplegable dentro de un popover.
-///
-/// Al cerrarse la lista de un `DropDown` con el puntero encima, GTK sigue
-/// dando el puntero por dentro de ella. Si entonces el popover se recoloca
-/// (aquí, al cambiar los campos según lo elegido), GTK pide un movimiento
-/// sintético sobre esa lista ya oculta; cuando llega, la lista vuelve a ser
-/// el destino del puntero y la siguiente pulsación sobre otro control del
-/// popover que caiga dentro de su antiguo rectángulo se le entrega a ella y
-/// se pierde (había que pulsar dos veces).
-///
-/// Al cerrarse la lista, y antes del siguiente fotograma, se obliga a GTK a
-/// reelegir el destino del puntero (cambiar la sensibilidad lo hace) y se
-/// destruye la superficie de la lista, que se vuelve a crear al abrirla: sin
-/// superficie no puede recibir movimientos sintéticos.
-fn release_pointer_when_list_closes(drop: &gtk::DropDown) {
-    let mut child = drop.first_child();
-    while let Some(w) = child {
-        if let Some(list) = w.downcast_ref::<gtk::Popover>() {
-            list.connect_closed(|list| {
-                let list = list.downgrade();
-                glib::idle_add_local_full(glib::Priority::HIGH, move || {
-                    if let Some(list) = list.upgrade() {
-                        if !list.is_visible() {
-                            list.set_sensitive(false);
-                            list.set_sensitive(true);
-                            WidgetExt::unrealize(&list);
-                        }
-                    }
-                    glib::ControlFlow::Break
-                });
-            });
-        }
-        child = w.next_sibling();
-    }
 }
 
 /// Ajuste de línea para los textos del formulario (información del catálogo

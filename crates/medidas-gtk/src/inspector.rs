@@ -105,6 +105,7 @@ impl Inspector {
         unit_row.append(&unit_label);
         let unit_model = gtk::StringList::new(&[]);
         let unit_drop = gtk::DropDown::new(Some(unit_model.clone()), gtk::Expression::NONE);
+        crate::dropdown::release_pointer_when_list_closes(&unit_drop);
         unit_drop.set_hexpand(true);
         unit_row.append(&unit_drop);
         content.append(&unit_row);
@@ -772,6 +773,7 @@ impl Ui {
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         let names: Vec<&str> = Canon::PRESETS.iter().map(|c| c.name()).collect();
         let canon_drop = gtk::DropDown::from_strings(&names);
+        crate::dropdown::release_pointer_when_list_closes(&canon_drop);
         canon_drop.set_hexpand(true);
         let button = gtk::Button::with_label("Estimar");
         row.append(&canon_drop);

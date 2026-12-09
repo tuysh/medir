@@ -15,6 +15,7 @@
 mod calibrate;
 mod canvas;
 mod dialogs;
+mod dropdown;
 #[cfg(test)]
 mod gui_tests;
 mod hit;

@@ -1790,3 +1790,42 @@ fn gui_calibration_dropdown_lists_release_surface_on_close() {
         }
     }
 }
+
+/// Lo mismo para los desplegables de la ventana principal («Mostrar en» y
+/// el canon de «Estimar»): el clic perdido también se daba en el panel
+/// derecho, sobre lo que quedaba bajo la lista recién cerrada.
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
+fn gui_dropdown_lists_release_surface_on_close() {
+    let (_app, ui, dir) = setup();
+    ui.import_paths(vec![png(&dir, "a.png", 400, 600)]);
+    let m = add_distance(&ui, (0.0, 0.0), (0.0, 40.0));
+    ui.select(Some(Owner::Measurement(m)));
+    pump();
+    let drops: Vec<gtk::DropDown> = {
+        let mut all = Vec::new();
+        descendants(ui.window.upcast_ref(), &mut all);
+        all.into_iter()
+            .filter_map(|w| w.downcast::<gtk::DropDown>().ok())
+            .filter(|d| d.is_mapped())
+            .collect()
+    };
+    assert!(
+        drops.len() >= 2,
+        "se esperaban «Mostrar en» y el canon, hay {}",
+        drops.len()
+    );
+    for (i, drop) in drops.iter().enumerate() {
+        let list = find::<gtk::Popover>(drop, |_| true).expect("lista del desplegable");
+        list.popup();
+        pump();
+        assert!(list.is_visible(), "desplegable {i}: no abrió");
+        assert!(list.is_realized());
+        list.popdown();
+        pump();
+        assert!(
+            !list.is_realized(),
+            "desplegable {i}: la lista cerrada sigue realizada"
+        );
+    }
+}
