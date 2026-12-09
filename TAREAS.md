@@ -194,13 +194,14 @@ abajo), y cuánto añade cada extra.
 
 **Interfaz (`medidas-gtk`)**
 
-- [ ] La guía pide los puntos nuevos en su sitio («Ficha · 3 de 12…») y se
+- [x] La guía pide los puntos nuevos en su sitio («Ficha · 3 de 12…») y se
       pueden saltar.
-- [ ] Trazos: prolongaciones del eje hasta el punto más alto y hasta el
+- [x] Trazos: prolongaciones del eje hasta el punto más alto y hasta el
       suelo, con sus marcas; vista previa incluida. Con tests.
-- [ ] La tabla del inspector muestra las filas nuevas.
-- [ ] Tests de interfaz: camino corto (coronilla, suelo, punto más alto,
+- [x] La tabla del inspector muestra las filas nuevas.
+- [x] Tests de interfaz: camino corto (coronilla, suelo, punto más alto,
       Intro) y ficha con los doce puntos.
+- [ ] El texto de ayuda más largo no se monta sobre los controles de zoom.
 
 **Cierre**
 
