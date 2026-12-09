@@ -7,9 +7,9 @@ use super::change::Change;
 use super::history::History;
 use super::ports::DocumentStore;
 use crate::domain::{
-    normalize_name, validate_marking_error, Axis, CustomUnit, Document, DomainError, ImageBytes,
-    ImageId, Measurement, MeasurementId, Point, Preset, RealLength, Reference, ReferenceId,
-    ReferenceImage, ReferenceSource, Shape, Unit, UnitId,
+    normalize_name, validate_marking_error, Axis, CustomUnit, Document, DomainError, Girth,
+    GirthZone, ImageBytes, ImageId, Measurement, MeasurementId, Point, Preset, RealLength,
+    Reference, ReferenceId, ReferenceImage, ReferenceSource, Shape, Unit, UnitId,
 };
 
 /// Entradas de deshacer que se conservan por defecto. Cada entrada ocupa
@@ -485,7 +485,8 @@ impl Editor {
 
     /// Añade una medida con un nombre por defecto («Distancia 3»). Una
     /// proporción debe referirse a dos medidas existentes que no sean
-    /// proporciones.
+    /// proporciones; un contorno con profundidad enlazada, a una medida de
+    /// longitud existente (ver [`Editor::set_girth_depth`]).
     pub fn add_measurement(
         &mut self,
         image: ImageId,
@@ -505,6 +506,11 @@ impl Editor {
     }
 
     fn check_shape(&self, shape: &Shape) -> Result<(), DomainError> {
+        if let Shape::Girth(g) = shape {
+            if let Some(depth) = g.depth() {
+                self.check_girth_depth(depth)?;
+            }
+        }
         if let Shape::Ratio(r) = shape {
             for id in [r.numerator(), r.denominator()] {
                 let (_, m) = self
@@ -531,10 +537,79 @@ impl Editor {
                 return Err(DomainError::NestedRatio);
             }
         }
+        if let Shape::Girth(g) = &shape {
+            if g.depth() == Some(id) {
+                return Err(DomainError::InvalidGirthDepth);
+            }
+        }
         self.check_shape(&shape)?;
         if self.measurement(image, id)?.shape() == &shape {
             return Ok(());
         }
+        self.commit(Change::SetShape { image, id, shape })
+    }
+
+    /// La medida `depth` puede dar la profundidad de un contorno: existe (en
+    /// cualquier imagen) y es una longitud recta (`length_px`), así que no
+    /// es otro contorno, una proporción, un ángulo ni un rectángulo.
+    fn check_girth_depth(&self, depth: MeasurementId) -> Result<(), DomainError> {
+        let (_, m) = self
+            .document
+            .find_measurement(depth)
+            .ok_or(DomainError::UnknownMeasurement(depth))?;
+        m.shape()
+            .length_px(self.document.marking_error_px())
+            .map(drop)
+            .ok_or(DomainError::InvalidGirthDepth)
+    }
+
+    fn girth(&self, image: ImageId, id: MeasurementId) -> Result<&Girth, DomainError> {
+        match self.measurement(image, id)?.shape() {
+            Shape::Girth(g) => Ok(g),
+            _ => Err(DomainError::NotAGirth),
+        }
+    }
+
+    /// Cambia la zona de un contorno (y con ella la proporción de
+    /// profundidad supuesta). Un paso de deshacer; nada si no cambia.
+    pub fn set_girth_zone(
+        &mut self,
+        image: ImageId,
+        id: MeasurementId,
+        zone: GirthZone,
+    ) -> Result<(), DomainError> {
+        let g = self.girth(image, id)?;
+        if g.zone() == zone {
+            return Ok(());
+        }
+        let shape = Shape::Girth(g.clone().with_zone(zone));
+        self.commit(Change::SetShape { image, id, shape })
+    }
+
+    /// Enlaza la profundidad de un contorno con la medida `depth` (de esta
+    /// u otra imagen; debe existir y ser una longitud recta) o, con `None`,
+    /// vuelve a la profundidad supuesta por la zona. No puede enlazarse
+    /// consigo mismo ([`DomainError::InvalidGirthDepth`]). Un paso de
+    /// deshacer; nada si no cambia. Borrar después la medida enlazada no
+    /// borra el contorno: queda pendiente
+    /// ([`DomainError::MissingReference`]) hasta deshacer.
+    pub fn set_girth_depth(
+        &mut self,
+        image: ImageId,
+        id: MeasurementId,
+        depth: Option<MeasurementId>,
+    ) -> Result<(), DomainError> {
+        let g = self.girth(image, id)?;
+        if g.depth() == depth {
+            return Ok(());
+        }
+        if let Some(d) = depth {
+            if d == id {
+                return Err(DomainError::InvalidGirthDepth);
+            }
+            self.check_girth_depth(d)?;
+        }
+        let shape = Shape::Girth(self.girth(image, id)?.clone().with_depth(depth));
         self.commit(Change::SetShape { image, id, shape })
     }
 
@@ -617,5 +692,7 @@ fn length_path(shape: &Shape) -> Result<Vec<Point>, DomainError> {
     }
 }
 
+#[cfg(test)]
+mod girth_tests;
 #[cfg(test)]
 mod tests;

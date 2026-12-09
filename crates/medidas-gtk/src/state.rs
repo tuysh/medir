@@ -4,7 +4,9 @@
 
 use std::collections::HashSet;
 
-use medidas_core::{Editor, ImageId, MeasurementId, Point, ReferenceImage, ToolInput, ToolKind};
+use medidas_core::{
+    Editor, GirthZone, ImageId, MeasurementId, Point, ReferenceImage, ToolInput, ToolKind,
+};
 
 use crate::hit::{Owner, Target};
 use crate::paint::Raster;
@@ -20,7 +22,7 @@ pub enum Tool {
 
 impl Tool {
     /// Orden de la paleta.
-    pub const ALL: [Tool; 11] = [
+    pub const ALL: [Tool; 12] = [
         Tool::Select,
         Tool::Calibrate,
         Tool::Measure(ToolKind::Distance),
@@ -31,6 +33,7 @@ impl Tool {
         Tool::Measure(ToolKind::Rectangle),
         Tool::Measure(ToolKind::HeadRuler),
         Tool::Measure(ToolKind::Sheet),
+        Tool::Measure(ToolKind::Girth),
         Tool::Measure(ToolKind::Ratio),
     ];
 
@@ -55,6 +58,7 @@ impl Tool {
             Tool::Measure(ToolKind::Rectangle) => 'r',
             Tool::Measure(ToolKind::HeadRuler) => 'k',
             Tool::Measure(ToolKind::Sheet) => 'f',
+            Tool::Measure(ToolKind::Girth) => 'n',
             Tool::Measure(ToolKind::Ratio) => 'o',
         }
     }
@@ -209,9 +213,35 @@ impl State {
     }
 }
 
+/// Zona de un contorno nuevo: la primera que falta en la imagen en el orden
+/// busto, cintura, cadera, extremidad. Con busto, cintura y cadera ya
+/// puestos (o con las cuatro) es «extremidad o cuello». Tres pares de clics,
+/// de arriba abajo, dan B-C-C.
+pub fn default_girth_zone(existing: impl IntoIterator<Item = GirthZone>) -> GirthZone {
+    let existing: Vec<GirthZone> = existing.into_iter().collect();
+    GirthZone::ALL
+        .into_iter()
+        .find(|z| !existing.contains(z))
+        .unwrap_or(GirthZone::Limb)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn default_girth_zone_is_the_first_missing_one() {
+        use GirthZone::*;
+        assert_eq!(default_girth_zone([]), Bust);
+        assert_eq!(default_girth_zone([Bust]), Waist);
+        assert_eq!(default_girth_zone([Bust, Waist]), Hip);
+        assert_eq!(default_girth_zone([Bust, Waist, Hip]), Limb);
+        assert_eq!(default_girth_zone([Bust, Waist, Hip, Limb]), Limb);
+        // Falta una intermedia (se borró la cintura): se rellena.
+        assert_eq!(default_girth_zone([Bust, Hip]), Waist);
+        assert_eq!(default_girth_zone([Waist]), Bust);
+        assert_eq!(default_girth_zone([Limb]), Bust);
+    }
 
     #[test]
     fn tool_keys_are_unique_and_round_trip() {

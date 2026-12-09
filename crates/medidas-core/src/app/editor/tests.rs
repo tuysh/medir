@@ -4,7 +4,8 @@ use std::collections::HashMap;
 use super::*;
 use crate::domain::presets::find_preset;
 use crate::domain::{
-    Calibration, Estimate, Landmark, LengthUnit, Reading, SheetReading, SheetValue, ToolKind,
+    Calibration, Estimate, GirthZone, Landmark, LengthUnit, Reading, SheetReading, SheetValue,
+    ToolKind,
 };
 
 /// Almacén en memoria para probar abrir/guardar sin E/S.
@@ -1307,6 +1308,7 @@ fn random_shape(rng: &mut Lcg) -> Shape {
         ToolKind::Rectangle,
         ToolKind::HeadRuler,
         ToolKind::Sheet,
+        ToolKind::Girth,
     ];
     let kind = rng.pick(&kinds).unwrap();
     let ToolInput::Points { min, max } = kind.input() else {
@@ -1521,6 +1523,15 @@ fn check_invariants(ed: &Editor, model: &Model, ctx: &str) {
                             .iter()
                             .all(|q| q.value.is_finite() && q.margin.is_finite())
                 }
+                Reading::Girth(g) => {
+                    assert!(
+                        g.perimeter.value > 0.0 && g.perimeter.margin > 0.0,
+                        "{ctx}: contorno sin perímetro o sin margen del modelo {g:?}"
+                    );
+                    [g.perimeter, g.width, g.depth]
+                        .iter()
+                        .all(|q| q.value.is_finite() && q.margin.is_finite())
+                }
                 Reading::Sheet(s) => {
                     check_sheet_extras(&s, ctx);
                     s.rows().iter().all(|(_, v)| match v {
@@ -1596,7 +1607,7 @@ fn run_random_session(seed: u64, steps: usize) -> [usize; 3] {
         let rev_before = ed.revision();
         let image = rng.pick(&images_of(&ed)).unwrap_or(bogus_image);
 
-        let outcome = match rng.below(36) {
+        let outcome = match rng.below(38) {
             0 | 1 => Step::Mutation {
                 result: ed
                     .add_image(
@@ -1807,6 +1818,35 @@ fn run_random_session(seed: u64, steps: usize) -> [usize; 3] {
                 let path = random_path(&mut rng);
                 Step::Mutation {
                     result: ed.transfer_scale(from, m, image, path).map(drop),
+                    drag: false,
+                }
+            }
+            34 => {
+                // Zona de un contorno (o de cualquier medida: falla si no
+                // lo es).
+                let Some((i, m, _)) = rng.pick(&measurements_of(&ed)) else {
+                    continue;
+                };
+                let zone = rng.pick(&GirthZone::ALL).unwrap();
+                Step::Mutation {
+                    result: ed.set_girth_zone(i, m, zone),
+                    drag: false,
+                }
+            }
+            35 => {
+                // Enlace de profundidad con cualquier medida (válida o no) o
+                // desenlace.
+                let ms = measurements_of(&ed);
+                let Some((i, m, _)) = rng.pick(&ms) else {
+                    continue;
+                };
+                let depth = if rng.chance(25) {
+                    None
+                } else {
+                    rng.pick(&ms).map(|d| d.1)
+                };
+                Step::Mutation {
+                    result: ed.set_girth_depth(i, m, depth),
                     drag: false,
                 }
             }

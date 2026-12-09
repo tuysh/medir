@@ -105,7 +105,7 @@ fn magnitude(
     }
     // Las longitudes (incluida la estatura de una regla de cabezas o de una
     // ficha, que no depende del resto de puntos) salen de `length_px`; el
-    // resto, de su lectura.
+    // resto (también el perímetro de un contorno), de su lectura.
     let e = doc.marking_error_px();
     let head = if as_head {
         m.shape().head_estimates(e)
@@ -121,7 +121,7 @@ fn magnitude(
             }
         }
         (None, Some((px, sigma))) => RawReading::Length { px, sigma },
-        (None, None) => m.shape().raw(doc)?,
+        (None, None) => m.shape().raw(doc, image.id())?,
     };
     let (mag, est) = match raw {
         RawReading::Length { px, sigma } => (
@@ -132,6 +132,8 @@ fn magnitude(
         // seguridad.
         RawReading::HeadRuler { stature, .. } => (Magnitude::Spatial(Dimension::Length), stature),
         RawReading::Sheet(s) => (Magnitude::Spatial(Dimension::Length), s.stature),
+        // El contorno cuenta como longitud por su perímetro (cintura/cadera).
+        RawReading::Girth(g) => (Magnitude::Spatial(Dimension::Length), g.perimeter),
         RawReading::Rectangle {
             width,
             height,

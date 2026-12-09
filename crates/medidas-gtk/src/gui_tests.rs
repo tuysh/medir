@@ -1829,3 +1829,258 @@ fn gui_dropdown_lists_release_surface_on_close() {
         );
     }
 }
+
+// ----- Contorno estimado -----
+
+fn girths(ui: &Ui) -> Vec<(medidas_core::MeasurementId, medidas_core::GirthZone)> {
+    let st = ui.state.borrow();
+    st.active_image()
+        .map(|i| {
+            i.measurements()
+                .iter()
+                .filter_map(|m| match m.shape() {
+                    Shape::Girth(g) => Some((m.id(), g.zone())),
+                    _ => None,
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn girth_depth(ui: &Ui, id: medidas_core::MeasurementId) -> Option<medidas_core::MeasurementId> {
+    let st = ui.state.borrow();
+    match st.active_image().unwrap().measurement(id).unwrap().shape() {
+        Shape::Girth(g) => g.depth(),
+        _ => panic!("no es un contorno"),
+    }
+}
+
+/// Los desplegables del panel del contorno: (zona, profundidad).
+fn girth_drops(ui: &Ui) -> (gtk::DropDown, gtk::DropDown) {
+    let mut all = Vec::new();
+    descendants(ui.inspector.sel_box.upcast_ref(), &mut all);
+    let mut drops = all
+        .into_iter()
+        .filter_map(|w| w.downcast::<gtk::DropDown>().ok());
+    (
+        drops.next().expect("sin desplegable de zona"),
+        drops.next().expect("sin desplegable de profundidad"),
+    )
+}
+
+fn girth_line(ui: &Ui, prefix: &str) -> String {
+    find::<gtk::Label>(&ui.inspector.sel_box, |l| l.text().starts_with(prefix))
+        .map(|l| l.text().to_string())
+        .unwrap_or_else(|| panic!("sin línea «{prefix}»"))
+}
+
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
+fn gui_girth_three_pairs_give_bwh() {
+    use medidas_core::GirthZone::{Bust, Hip, Waist};
+    let (_app, ui, dir) = setup();
+    ui.import_paths(vec![png(&dir, "a.png", 400, 600)]);
+    ui.set_tool(Tool::Measure(ToolKind::Girth));
+    assert!(ui.hint.text().contains("marca un borde del cuerpo"));
+    assert!(!ui.inspector.bwh.is_visible());
+    let mut t = 0;
+    for y in [100.0, 200.0, 300.0] {
+        ui.canvas_click(50.0, y, t);
+        if y == 100.0 {
+            assert!(ui.hint.text().contains("borde opuesto"));
+        }
+        ui.canvas_click(150.0, y, t + 1000);
+        t += 5000;
+        // La herramienta sigue activa para el siguiente par.
+        assert_eq!(ui.state.borrow().tool, Tool::Measure(ToolKind::Girth));
+    }
+    assert_eq!(measurements(&ui), 3);
+    let zones: Vec<_> = girths(&ui).into_iter().map(|(_, z)| z).collect();
+    assert_eq!(zones, [Bust, Waist, Hip]);
+    pump();
+    assert!(ui.inspector.bwh.is_visible(), "falta la línea B-C-C");
+    let text = ui.inspector.bwh.text().to_string();
+    assert!(text.starts_with("B-C-C: "), "{text}");
+    assert_eq!(text["B-C-C: ".len()..].matches('-').count(), 2, "{text}");
+    assert!(!text.contains('?'), "faltan valores: {text}");
+
+    ui.undo();
+    pump();
+    assert_eq!(measurements(&ui), 2);
+    assert!(ui.inspector.bwh.text().contains('?'));
+}
+
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
+fn gui_girth_zone_and_depth_from_inspector() {
+    use medidas_core::GirthZone::{Bust, Hip};
+    let (_app, ui, dir) = setup();
+    ui.import_paths(vec![png(&dir, "a.png", 400, 600)]);
+    let profile = add_distance(&ui, (0.0, 0.0), (0.0, 40.0));
+    ui.set_tool(Tool::Measure(ToolKind::Girth));
+    ui.canvas_click(50.0, 100.0, 0);
+    ui.canvas_click(150.0, 100.0, 1000);
+    pump();
+    let (id, zone) = girths(&ui)[0];
+    assert_eq!(zone, Bust);
+    let (zone_drop, depth_drop) = girth_drops(&ui);
+    assert_eq!(zone_drop.selected(), 0);
+    assert_eq!(depth_drop.selected(), 0);
+    assert_eq!(depth_drop.model().unwrap().n_items(), 2);
+    assert!(girth_line(&ui, "Profundidad:").ends_with("(supuesta)"));
+
+    // Zona desde el desplegable.
+    zone_drop.set_selected(2);
+    pump();
+    assert_eq!(girths(&ui)[0].1, Hip);
+    // Profundidad: la medida de perfil.
+    let (_, depth_drop) = girth_drops(&ui);
+    depth_drop.set_selected(1);
+    pump();
+    assert_eq!(girth_depth(&ui, id), Some(profile));
+    assert!(!girth_line(&ui, "Profundidad:").contains("supuesta"));
+    // De vuelta a la supuesta.
+    let (_, depth_drop) = girth_drops(&ui);
+    depth_drop.set_selected(0);
+    pump();
+    assert_eq!(girth_depth(&ui, id), None);
+    assert!(girth_line(&ui, "Profundidad:").contains("(supuesta)"));
+
+    // Deshacer recorre los pasos y el panel los refleja en sitio.
+    ui.undo();
+    pump();
+    assert_eq!(girth_depth(&ui, id), Some(profile));
+    let (zone_drop, depth_drop) = girth_drops(&ui);
+    assert_eq!(depth_drop.selected(), 1);
+    assert_eq!(zone_drop.selected(), 2);
+    ui.undo();
+    pump();
+    assert_eq!(girth_depth(&ui, id), None);
+    assert_eq!(girths(&ui)[0].1, Hip);
+    ui.undo();
+    pump();
+    assert_eq!(girths(&ui)[0].1, Bust);
+    let (zone_drop, _) = girth_drops(&ui);
+    assert_eq!(zone_drop.selected(), 0);
+    ui.undo();
+    assert!(girths(&ui).is_empty());
+}
+
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
+fn gui_girth_panel_keeps_inspector_width() {
+    let (_app, ui, dir) = setup();
+    ui.window.set_default_size(1280, 800);
+    ui.import_paths(vec![png(&dir, "a.png", 400, 600)]);
+    pump();
+    let long = add_distance(&ui, (0.0, 0.0), (0.0, 40.0));
+    {
+        let mut st = ui.state.borrow_mut();
+        let img = st.active.unwrap();
+        st.editor
+            .rename_measurement(
+                img,
+                long,
+                "Anchura de perfil del personaje con un nombre larguísimo de verdad",
+            )
+            .unwrap();
+        let shape = Shape::girth(
+            Point::new(50.0, 100.0),
+            Point::new(150.0, 100.0),
+            medidas_core::GirthZone::Waist,
+            None,
+        )
+        .unwrap();
+        let g = st.editor.add_measurement(img, shape).unwrap();
+        st.selection = Some(Owner::Measurement(g));
+    }
+    ui.select(None);
+    ui.refresh_all();
+    pump();
+    let width = |ui: &Ui| (ui.inspector.root.width(), ui.canvas.width());
+    let before = width(&ui);
+    assert!(before.0 > 0);
+    let g = girths(&ui)[0].0;
+    ui.select(Some(Owner::Measurement(g)));
+    pump();
+    assert!(find::<gtk::DropDown>(&ui.inspector.sel_box, |_| true).is_some());
+    assert_eq!(
+        width(&ui),
+        before,
+        "el panel del contorno ensanchó el inspector"
+    );
+    // También con la medida larga elegida como profundidad.
+    let (_, depth_drop) = girth_drops(&ui);
+    depth_drop.set_selected(1);
+    pump();
+    assert_eq!(girth_depth(&ui, g), Some(long));
+    assert_eq!(
+        width(&ui),
+        before,
+        "la profundidad enlazada ensanchó el inspector"
+    );
+}
+
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
+fn gui_girth_dropdown_lists_release_surface_on_close() {
+    let (_app, ui, dir) = setup();
+    ui.import_paths(vec![png(&dir, "a.png", 400, 600)]);
+    add_distance(&ui, (0.0, 0.0), (0.0, 40.0));
+    ui.set_tool(Tool::Measure(ToolKind::Girth));
+    ui.canvas_click(50.0, 100.0, 0);
+    ui.canvas_click(150.0, 100.0, 1000);
+    pump();
+    let (zone, depth) = girth_drops(&ui);
+    for (name, drop) in [("zona", zone), ("profundidad", depth)] {
+        let list = find::<gtk::Popover>(&drop, |_| true).expect("lista del desplegable");
+        list.popup();
+        pump();
+        assert!(list.is_visible(), "{name}: no abrió");
+        assert!(list.is_realized());
+        list.popdown();
+        pump();
+        assert!(
+            !list.is_realized(),
+            "{name}: la lista cerrada sigue realizada"
+        );
+    }
+}
+
+/// (Verificador) Borrar la medida enlazada con el panel abierto: el
+/// desplegable no debe mostrar «Supuesta» como si lo fuera, y elegir
+/// «Supuesta» tiene que desenlazar el contorno.
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
+fn gui_girth_dangling_depth_can_go_back_to_assumed() {
+    let (_app, ui, dir) = setup();
+    ui.import_paths(vec![png(&dir, "a.png", 400, 600)]);
+    let profile = add_distance(&ui, (0.0, 0.0), (0.0, 40.0));
+    ui.set_tool(Tool::Measure(ToolKind::Girth));
+    ui.canvas_click(50.0, 100.0, 0);
+    ui.canvas_click(150.0, 100.0, 1000);
+    pump();
+    let (id, _) = girths(&ui)[0];
+    let (_, depth_drop) = girth_drops(&ui);
+    depth_drop.set_selected(1);
+    pump();
+    assert_eq!(girth_depth(&ui, id), Some(profile));
+    {
+        let mut st = ui.state.borrow_mut();
+        let img = st.active.unwrap();
+        st.editor.remove_measurement(img, profile).unwrap();
+    }
+    ui.refresh();
+    pump();
+    // El contorno sigue enlazado (pendiente) …
+    assert_eq!(girth_depth(&ui, id), Some(profile));
+    let (_, depth_drop) = girth_drops(&ui);
+    // … y el usuario elige «Supuesta» para salir de ahí.
+    depth_drop.set_selected(0);
+    pump();
+    assert_eq!(
+        girth_depth(&ui, id),
+        None,
+        "elegir «Supuesta» no desenlazó la medida borrada (el desplegable ya mostraba «Supuesta»)"
+    );
+}

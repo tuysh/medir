@@ -9,8 +9,9 @@
 //! declara la menor versión capaz de representar el documento
 //! ([`min_version`], que pregunta a cada forma con [`shape_version`]): un
 //! documento sin reglas de cabezas ni fichas sale como v1, uno con reglas
-//! pero sin fichas como v2, uno con fichas sin los puntos de v4 como v3, y
-//! lo siguen abriendo las versiones anteriores de la app.
+//! pero sin fichas como v2, uno con fichas sin los puntos de v4 como v3,
+//! uno sin contornos como mucho v4, y lo siguen abriendo las versiones
+//! anteriores de la app.
 //! Subir de versión por un registro nuevo = constante de tipo + brazo en
 //! [`shape_since`] y [`shape_tag`] + lectura y escritura del registro +
 //! subir [`super::FORMAT_VERSION`]. Si lo nuevo es un valor dentro de un
@@ -28,6 +29,7 @@
 //! - v3: ficha del personaje (registro de medida 7).
 //! - v4: puntos de la ficha 10 (punto más alto) y 11 (planta del pie); el
 //!   registro 7 no cambia de forma.
+//! - v5: contorno estimado (registro de medida 8).
 //!
 //! Todos los enteros y `f64` en little-endian. Textos: `u32` longitud +
 //! UTF-8. Las referencias y las medidas van como registros
@@ -61,6 +63,12 @@
 //!   (desde v4), 11 planta del pie (desde v4). Bits que la versión
 //!   declarada no tiene (10 y 11 en v3; del 12 en adelante siempre) ⇒
 //!   `UnsupportedFeature`; longitud ≠ 2 + 16·nº bits ⇒ `Corrupt`.
+//!   · 8 contorno (desde v5; longitud fija 42): 2 puntos (los bordes)
+//!   · zona u8 (0 busto, 1 cintura, 2 cadera, 3 extremidad o cuello;
+//!   otra ⇒ `UnsupportedFeature`) · enlace u8 (0 profundidad supuesta,
+//!   1 enlazada; otro ⇒ `Corrupt`) · id u64 de la medida de profundidad
+//!   (0 sin enlace; distinto de 0 sin enlace ⇒ `Corrupt`). Como en la
+//!   proporción, el id puede no existir en el archivo (medida borrada).
 //! punto:      x f64 · y f64
 //! unidad_long: 0 mm · 1 cm · 2 m · 3 in · 4 ft
 //! ```
@@ -70,10 +78,10 @@ use std::io::{Read, Write};
 use super::codec::{Input, Output};
 use super::LumError;
 use crate::domain::{
-    Angle, Axis, CustomUnit, Distance, Document, HeadRuler, ImageBytes, ImageId, ImageParts,
-    Landmark, LengthUnit, Measurement, MeasurementId, Point, Polyline, Projected, Ratio,
-    RealLength, Rectangle, Reference, ReferenceId, ReferenceImage, ReferenceKind, ReferenceSource,
-    Shape, Sheet, Unit, UnitId, MAX_NAME_BYTES, MAX_PATH_POINTS,
+    Angle, Axis, CustomUnit, Distance, Document, Girth, GirthZone, HeadRuler, ImageBytes, ImageId,
+    ImageParts, Landmark, LengthUnit, Measurement, MeasurementId, Point, Polyline, Projected,
+    Ratio, RealLength, Rectangle, Reference, ReferenceId, ReferenceImage, ReferenceKind,
+    ReferenceSource, Shape, Sheet, Unit, UnitId, MAX_NAME_BYTES, MAX_PATH_POINTS,
 };
 
 // Topes de recuento: los aplican tanto el escritor como el lector, de modo
@@ -100,6 +108,10 @@ const SHAPE_RECTANGLE: u8 = 4;
 const SHAPE_RATIO: u8 = 5;
 const SHAPE_HEAD_RULER: u8 = 6;
 const SHAPE_SHEET: u8 = 7;
+const SHAPE_GIRTH: u8 = 8;
+
+/// Carga del registro del contorno: 2 puntos + zona + bandera + id.
+const GIRTH_LEN: u64 = 2 * POINT + 1 + 1 + 8;
 
 /// Primera versión del formato que admite cada tipo de registro de medida;
 /// `None` si esta compilación no lo conoce.
@@ -114,6 +126,7 @@ const fn shape_since(tag: u8) -> Option<u16> {
         SHAPE_DISTANCE..=SHAPE_RATIO => Some(1),
         SHAPE_HEAD_RULER => Some(2),
         SHAPE_SHEET => Some(3),
+        SHAPE_GIRTH => Some(5),
         _ => None,
     }
 }
@@ -128,7 +141,17 @@ const fn shape_tag(shape: &Shape) -> u8 {
         Shape::Rectangle(_) => SHAPE_RECTANGLE,
         Shape::HeadRuler(_) => SHAPE_HEAD_RULER,
         Shape::Sheet(_) => SHAPE_SHEET,
+        Shape::Girth(_) => SHAPE_GIRTH,
         Shape::Ratio(_) => SHAPE_RATIO,
+    }
+}
+
+const fn girth_zone_code(zone: GirthZone) -> u8 {
+    match zone {
+        GirthZone::Bust => 0,
+        GirthZone::Waist => 1,
+        GirthZone::Hip => 2,
+        GirthZone::Limb => 3,
     }
 }
 
@@ -282,6 +305,7 @@ fn write_shape<W: Write>(out: &mut Output<W>, shape: &Shape) -> Result<(), LumEr
         Shape::Polyline(_) => 4 + points_len,
         Shape::Projected(_) => 1 + points_len,
         Shape::Sheet(_) => 2 + points_len,
+        Shape::Girth(_) => GIRTH_LEN,
         Shape::Ratio(_) => 16,
         Shape::Distance(_) | Shape::Angle(_) | Shape::Rectangle(_) | Shape::HeadRuler(_) => {
             points_len
@@ -300,6 +324,13 @@ fn write_shape<W: Write>(out: &mut Output<W>, shape: &Shape) -> Result<(), LumEr
             out.u64(r.denominator().raw())?;
         }
         Shape::Sheet(s) => out.u16(s.mask())?,
+        Shape::Girth(g) => {
+            // A diferencia de los anteriores, los datos van tras los puntos.
+            write_points(out, pts)?;
+            out.u8(girth_zone_code(g.zone()))?;
+            out.u8(u8::from(g.depth().is_some()))?;
+            return out.u64(g.depth().map_or(0, |id| id.raw()));
+        }
         _ => {}
     }
     write_points(out, pts)
@@ -507,8 +538,32 @@ fn read_shape<R: Read>(
             Shape::HeadRuler(HeadRuler::new(crown, chin, ground)?)
         }
         SHAPE_SHEET => Shape::Sheet(read_sheet(input, len, version)?),
+        SHAPE_GIRTH => Shape::Girth(read_girth(input, len)?),
         _ => return Err(LumError::UnsupportedFeature("herramienta de medición")),
     })
+}
+
+/// Carga del registro del contorno: puntos, zona y enlace de profundidad.
+fn read_girth<R: Read>(input: &mut Input<R>, len: u64) -> Result<Girth, LumError> {
+    if len != GIRTH_LEN {
+        return Err(LumError::Corrupt("longitud de registro incoherente"));
+    }
+    let [a, b] = read_fixed(input)?;
+    let zone = match input.u8()? {
+        0 => GirthZone::Bust,
+        1 => GirthZone::Waist,
+        2 => GirthZone::Hip,
+        3 => GirthZone::Limb,
+        _ => return Err(LumError::UnsupportedFeature("tipo de zona de contorno")),
+    };
+    let flag = input.u8()?;
+    let id = input.u64()?;
+    let depth = match (flag, id) {
+        (0, 0) => None,
+        (1, id) if id != 0 => Some(MeasurementId::from_raw(id)),
+        _ => return Err(LumError::Corrupt("enlace de profundidad")),
+    };
+    Ok(Girth::new(a, b, zone, depth)?)
 }
 
 /// Carga del registro de la ficha: máscara + puntos presentes. La máscara
