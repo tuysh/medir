@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/medidas-core", "crates/medidas-gtk"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 # gtk4-rs 0.11 (pango-sys) exige 1.92; el distrobox usa rustup (cargo-box).
 rust-version = "1.92"
