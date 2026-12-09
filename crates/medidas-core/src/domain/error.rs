@@ -42,7 +42,7 @@ pub enum DomainError {
     /// que se define con dos medidas, y ficha, con puntos con nombre).
     NotPointBased,
     /// La medida no es una longitud (se esperaba distancia, polilínea,
-    /// altura/anchura o regla de cabezas).
+    /// altura/anchura, regla de cabezas o ficha).
     NotALength,
     /// Ángulo con un lado de longitud nula.
     DegenerateAngle,
@@ -103,6 +103,10 @@ pub enum DomainError {
     /// Deshacer o rehacer mientras se ejecuta una operación agrupada
     /// ([`crate::Editor::group`]): el historial no admite saltos a medias.
     GroupInProgress,
+    /// La medida ya está en la comparativa (no admite repetidos).
+    AlreadyInLineup(MeasurementId),
+    /// La medida no está en la comparativa.
+    NotInLineup(MeasurementId),
 }
 
 impl fmt::Display for DomainError {
@@ -171,6 +175,8 @@ impl fmt::Display for DomainError {
             GroupInProgress => {
                 f.write_str("no se puede deshacer ni rehacer en mitad de una operación")
             }
+            AlreadyInLineup(id) => write!(f, "la medida {} ya está en la comparativa", id.raw()),
+            NotInLineup(id) => write!(f, "la medida {} no está en la comparativa", id.raw()),
         }
     }
 }

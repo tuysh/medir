@@ -63,6 +63,19 @@ pub(crate) enum Change {
     SetMarkingError {
         px: f64,
     },
+    /// Entrada de la comparativa en `index` (recortado al final).
+    InsertLineup {
+        index: usize,
+        id: MeasurementId,
+    },
+    RemoveLineup {
+        id: MeasurementId,
+    },
+    /// Lleva una entrada de la comparativa a `index`.
+    MoveInLineup {
+        id: MeasurementId,
+        index: usize,
+    },
     /// Varios cambios que forman un solo paso de deshacer (se aplican en
     /// orden; el inverso es la lista de inversos al revés).
     Batch(Vec<Change>),
@@ -140,6 +153,18 @@ impl Change {
             Change::SetMarkingError { px } => Change::SetMarkingError {
                 px: doc.replace_marking_error(px),
             },
+            Change::InsertLineup { index, id } => {
+                doc.insert_into_lineup(index, id)?;
+                Change::RemoveLineup { id }
+            }
+            Change::RemoveLineup { id } => Change::InsertLineup {
+                index: doc.remove_from_lineup(id)?,
+                id,
+            },
+            Change::MoveInLineup { id, index } => Change::MoveInLineup {
+                index: doc.move_in_lineup(id, index)?,
+                id,
+            },
             Change::Batch(changes) => {
                 let mut inverses = Vec::with_capacity(changes.len());
                 for change in changes {
@@ -183,13 +208,16 @@ impl Change {
             Change::RemoveMeasurement { image, id } => doc
                 .image(*image)
                 .is_some_and(|i| i.measurement(*id).is_some()),
+            Change::InsertLineup { id, .. } => !doc.lineup().contains(id),
+            Change::RemoveLineup { id } => doc.lineup().contains(id),
             Change::Batch(changes) => changes.iter().all(|c| c.applies_out_of_order(doc)),
             Change::SetImageName { .. }
             | Change::SetDisplayUnit { .. }
             | Change::SetReferences { .. }
             | Change::SetMeasurementName { .. }
             | Change::SetShape { .. }
-            | Change::SetMarkingError { .. } => false,
+            | Change::SetMarkingError { .. }
+            | Change::MoveInLineup { .. } => false,
         }
     }
 }

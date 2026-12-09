@@ -47,13 +47,18 @@ id_type!(
 const MAX_NEXT_ID: u64 = u64::MAX / 2;
 
 /// Documento: varias imágenes de referencia, cada una con su calibración y
-/// sus medidas. Los ids de imágenes, medidas, unidades y referencias salen
-/// de un único contador y nunca se reutilizan.
+/// sus medidas, y la comparativa entre personajes. Los ids de imágenes,
+/// medidas, unidades y referencias salen de un único contador y nunca se
+/// reutilizan.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Document {
     images: Vec<ReferenceImage>,
     next_id: u64,
     marking_error_px: f64,
+    /// Comparativa: medidas de longitud en orden, sin repetidos; la primera
+    /// es la referencia. Puede contener ids de medidas borradas (entradas
+    /// pendientes, ver [`Document::compare`]).
+    lineup: Vec<MeasurementId>,
 }
 
 impl Default for Document {
@@ -68,6 +73,7 @@ impl Document {
             images: Vec::new(),
             next_id: 1,
             marking_error_px: DEFAULT_MARKING_ERROR_PX,
+            lineup: Vec::new(),
         }
     }
 
@@ -100,7 +106,27 @@ impl Document {
             images,
             next_id,
             marking_error_px,
+            lineup: Vec::new(),
         })
+    }
+
+    /// Completa un documento reconstruido con [`Document::restore`] con su
+    /// comparativa (persistencia). Rechaza ids repetidos
+    /// ([`DomainError::AlreadyInLineup`]) y los que el contador no pudo
+    /// asignar, 0 o ≥ `next_id` ([`DomainError::InvalidIdCounter`]). Admite
+    /// ids de medidas que ya no existen: una entrada cuya medida se borró es
+    /// un estado válido que debe sobrevivir a guardar y abrir.
+    pub fn with_lineup(mut self, lineup: Vec<MeasurementId>) -> Result<Self, DomainError> {
+        for (i, id) in lineup.iter().enumerate() {
+            if id.raw() == 0 || id.raw() >= self.next_id {
+                return Err(DomainError::InvalidIdCounter);
+            }
+            if lineup[..i].contains(id) {
+                return Err(DomainError::AlreadyInLineup(*id));
+            }
+        }
+        self.lineup = lineup;
+        Ok(self)
     }
 
     pub fn images(&self) -> &[ReferenceImage] {
@@ -109,6 +135,13 @@ impl Document {
 
     pub fn image(&self, id: ImageId) -> Option<&ReferenceImage> {
         self.images.iter().find(|i| i.id() == id)
+    }
+
+    /// Comparativa entre personajes: medidas en orden, la primera es la
+    /// referencia. Puede incluir ids de medidas borradas (entradas
+    /// pendientes); [`Document::compare`] da la lectura de cada una.
+    pub fn lineup(&self) -> &[MeasurementId] {
+        &self.lineup
     }
 
     /// Siguiente id que se asignará (persistencia).
@@ -396,6 +429,50 @@ impl Document {
             .position(|i| i.id() == id)
             .ok_or(DomainError::UnknownImage(id))?;
         Ok((index, self.images.remove(index)))
+    }
+
+    fn lineup_position(&self, id: MeasurementId) -> Result<usize, DomainError> {
+        self.lineup
+            .iter()
+            .position(|&e| e == id)
+            .ok_or(DomainError::NotInLineup(id))
+    }
+
+    /// Inserta `id` en la comparativa en `index` (recortado al final). No
+    /// comprueba que la medida exista: deshacer una baja puede devolver una
+    /// entrada pendiente.
+    pub(crate) fn insert_into_lineup(
+        &mut self,
+        index: usize,
+        id: MeasurementId,
+    ) -> Result<(), DomainError> {
+        if self.lineup.contains(&id) {
+            return Err(DomainError::AlreadyInLineup(id));
+        }
+        let index = index.min(self.lineup.len());
+        self.lineup.insert(index, id);
+        Ok(())
+    }
+
+    /// Quita `id` de la comparativa y devuelve la posición que ocupaba.
+    pub(crate) fn remove_from_lineup(&mut self, id: MeasurementId) -> Result<usize, DomainError> {
+        let index = self.lineup_position(id)?;
+        self.lineup.remove(index);
+        Ok(index)
+    }
+
+    /// Lleva `id` a la posición `index` (recortada a la última) y devuelve
+    /// la que ocupaba.
+    pub(crate) fn move_in_lineup(
+        &mut self,
+        id: MeasurementId,
+        index: usize,
+    ) -> Result<usize, DomainError> {
+        let from = self.lineup_position(id)?;
+        let to = index.min(self.lineup.len() - 1);
+        let entry = self.lineup.remove(from);
+        self.lineup.insert(to, entry);
+        Ok(from)
     }
 }
 

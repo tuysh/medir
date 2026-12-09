@@ -323,18 +323,18 @@ escala, con suelo común y la diferencia de altura.
 
 **Núcleo (`medidas-core`)**
 
-- [ ] `Lineup` en `Document`: lista ordenada de medidas, sin repetidos; solo
+- [x] `Lineup` en `Document`: lista ordenada de medidas, sin repetidos; solo
       admite medidas que cuentan como longitud (un contorno no).
-- [ ] `Editor`: añadir, quitar y mover entradas, con deshacer.
-- [ ] Lectura de la comparativa: unidad común, altura de cada entrada,
+- [x] `Editor`: añadir, quitar y mover entradas, con deshacer.
+- [x] Lectura de la comparativa: unidad común, altura de cada entrada,
       diferencia y porcentaje respecto a la referencia, con margen (escala
       compartida en la misma imagen); cabeza cuando se conoce.
-- [ ] Errores por fila: medida borrada, imagen sin calibrar, medida
+- [x] Errores por fila: medida borrada, imagen sin calibrar, medida
       degenerada. Una fila con error no impide las demás; si la referencia
       falla, no hay diferencias.
-- [ ] `.lum` versión 6: registro de la comparativa; versiones anteriores
+- [x] `.lum` versión 6: registro de la comparativa; versiones anteriores
       intactas; fixture v5 real.
-- [ ] Tests: lista (repetidos, tipos no admitidos), `Editor` (deshacer y
+- [x] Tests: lista (repetidos, tipos no admitidos), `Editor` (deshacer y
       rehacer), lectura (misma y distinta imagen, márgenes, sin calibrar,
       borrado y deshecho), ida y vuelta `.lum`, registros dañados.
 

@@ -10,6 +10,7 @@ mod document;
 mod error;
 mod geometry;
 mod image;
+mod lineup;
 mod measurement;
 pub mod presets;
 mod tools;
@@ -24,6 +25,7 @@ pub use document::{Document, ImageId, MeasurementId, ReferenceId, UnitId};
 pub use error::DomainError;
 pub use geometry::{Point, MAX_COORDINATE, MIN_LENGTH_PX};
 pub use image::{ImageBytes, ImageParts, ReferenceImage};
+pub use lineup::{Comparison, ComparisonRow, Contender};
 pub use measurement::{Bwh, GirthReading, Measurement, Reading, SheetReading, SheetValue};
 pub use presets::{Canon, Preset, PresetFamily, PresetValue};
 pub use tools::{

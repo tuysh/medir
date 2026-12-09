@@ -21,9 +21,10 @@ fn full_document() -> Document {
 /// formato: v1 sin regla de cabezas ni ficha, v2 con regla y sin ficha, v3
 /// con las dos, v4 con la ficha usando además punto más alto y planta, v5
 /// con dos contornos (uno enlazado con la primera distancia y otro con la
-/// profundidad supuesta). Con 1, 2, 3 y 4 reproduce exactamente lo que
-/// escribía la app publicada de cada versión (ver los archivos de
-/// `tests/fixtures`).
+/// profundidad supuesta), v6 con una comparativa (ficha, altura, una
+/// entrada pendiente cuya medida se borró y la regla de cabezas). Con 1 a 5
+/// reproduce exactamente lo que escribía la app publicada de cada versión
+/// (ver los archivos de `tests/fixtures`).
 fn document(version: u16) -> Document {
     let mut ed = Editor::new();
     ed.set_marking_error(2.25).unwrap();
@@ -112,6 +113,18 @@ fn document(version: u16) -> Document {
     ed.add_measurement(a, Shape::ratio(ids[0], ids[3])).unwrap();
     ed.transfer_scale(a, ids[0], b, vec![p(0.0, 0.0), p(10.0, 10.0)])
         .unwrap();
+    if version >= 6 {
+        let gone = ed
+            .add_measurement(
+                b,
+                Shape::from_points(ToolKind::Distance, vec![p(1.0, 1.0), p(1.0, 30.0)]).unwrap(),
+            )
+            .unwrap();
+        for id in [ids[7], ids[3], gone, ids[6]] {
+            ed.add_to_lineup(id).unwrap();
+        }
+        ed.remove_measurement(b, gone).unwrap();
+    }
     ed.document().clone()
 }
 
@@ -385,13 +398,14 @@ fn declared_version(bytes: &[u8]) -> u16 {
 /// más alto o la planta.
 #[test]
 fn writes_the_minimum_version() {
-    assert_eq!(FORMAT_VERSION, 5);
+    assert_eq!(FORMAT_VERSION, 6);
     assert_eq!(declared_version(&encode(&Document::new())), 1);
     assert_eq!(declared_version(&encode(&document(1))), 1);
     assert_eq!(declared_version(&encode(&document(2))), 2);
     assert_eq!(declared_version(&encode(&document(3))), 3);
     assert_eq!(declared_version(&encode(&document(4))), 4);
-    assert_eq!(declared_version(&encode(&full_document())), 5);
+    assert_eq!(declared_version(&encode(&document(5))), 5);
+    assert_eq!(declared_version(&encode(&full_document())), 6);
     // Borrar la única regla vuelve a v1.
     let mut ed = Editor::new();
     let img = ed.add_image("a", vec![1], 10, 10).unwrap();
@@ -447,6 +461,15 @@ fn writes_the_minimum_version() {
     ed.set_girth_depth(img, girth, Some(d)).unwrap();
     assert_eq!(declared_version(&encode(ed.document())), 5);
     ed.remove_measurement(img, girth).unwrap();
+    assert_eq!(declared_version(&encode(ed.document())), 1);
+
+    // Una comparativa no vacía sube a v6, también si su única entrada está
+    // pendiente; vaciarla vuelve a la versión de las formas.
+    ed.add_to_lineup(d).unwrap();
+    assert_eq!(declared_version(&encode(ed.document())), 6);
+    ed.remove_measurement(img, d).unwrap();
+    assert_eq!(declared_version(&encode(ed.document())), 6);
+    ed.remove_from_lineup(d).unwrap();
     assert_eq!(declared_version(&encode(ed.document())), 1);
 }
 
@@ -1279,7 +1302,7 @@ fn girth_record(coords: &[f64], zone: u8, flag: u8, id: u64, len: u32) -> Vec<u8
 #[test]
 fn girth_round_trips_in_v5() {
     use crate::domain::GirthZone;
-    let doc = full_document();
+    let doc = document(5);
     let bytes = encode(&doc);
     assert_eq!(declared_version(&bytes), 5);
     let back = decode(&bytes).unwrap();
@@ -1418,4 +1441,160 @@ fn girth_link_flag_with_id_zero_is_corrupt() {
     let rec = girth_record(&[0.0, 0.0, 30.0, 0.0], 1, 1, 0, 42);
     let r = decode(&one_image_v(5, &rec, 1, 2));
     assert!(matches!(r, Err(LumError::Corrupt(_))), "{r:?}");
+}
+
+/// Archivo v5 auténtico, escrito con el código del commit 5cc9127 (antes de
+/// la comparativa) con `encode(&document(5))`, que entonces era
+/// `full_document()`: lo de v4 más dos contornos.
+const V5_FIXTURE: &[u8] = include_bytes!("../../../tests/fixtures/v5-completo.lum");
+
+#[test]
+fn real_v5_file_opens_and_saves_back_identically() {
+    assert_eq!(declared_version(V5_FIXTURE), 5);
+    let doc = decode(V5_FIXTURE).unwrap();
+    let [a, _] = doc.images() else {
+        panic!("se esperaban dos imágenes");
+    };
+    let girths = a
+        .measurements()
+        .iter()
+        .filter(|m| m.shape().kind() == ToolKind::Girth)
+        .count();
+    assert_eq!(girths, 2);
+    assert!(doc.lineup().is_empty());
+    // Es el documento que se construye hoy sin comparativa, y al volver a
+    // guardarlo sale idéntico byte a byte (sigue siendo v5).
+    assert_eq!(doc, document(5));
+    assert_eq!(encode(&doc), V5_FIXTURE);
+}
+
+#[test]
+fn lineup_round_trips_in_v6() {
+    use crate::domain::MeasurementId;
+    let doc = full_document();
+    let bytes = encode(&doc);
+    assert_eq!(declared_version(&bytes), 6);
+    let back = decode(&bytes).unwrap();
+    assert_eq!(back, doc);
+    assert_eq!(back.lineup().len(), 4);
+    let a = &back.images()[0];
+    let ms = a.measurements();
+    assert_eq!(back.lineup()[0], ms[7].id()); // la ficha, referencia
+    assert_eq!(back.lineup()[1], ms[3].id());
+    assert_eq!(back.lineup()[3], ms[6].id());
+    // La entrada pendiente sobrevive y su fila sigue dando error.
+    let gone = back.lineup()[2];
+    assert!(back.find_measurement(gone).is_none());
+    assert_eq!(
+        back.compare().rows[2].result,
+        Err(DomainError::UnknownMeasurement(gone))
+    );
+    assert_eq!(back.compare(), doc.compare());
+    assert_eq!(encode(&back), bytes);
+
+    // A mano: un registro con un id que nunca existió (< next_id) se abre.
+    let doc = decode(&v6_file(&[lineup_record(&[2, 99], 20)], 1)).unwrap();
+    assert_eq!(
+        doc.lineup(),
+        &[MeasurementId::from_raw(2), MeasurementId::from_raw(99)]
+    );
+    // Sin registros de documento (o con la comparativa vacía): lista vacía.
+    assert!(decode(&v6_file(&[], 0)).unwrap().lineup().is_empty());
+    let empty = decode(&v6_file(&[lineup_record(&[], 4)], 1)).unwrap();
+    assert!(empty.lineup().is_empty());
+}
+
+/// Registro de documento de la comparativa con los ids dados y longitud
+/// declarada `len`.
+fn lineup_record(ids: &[u64], len: u32) -> Vec<u8> {
+    let mut v = vec![0u8];
+    v.extend_from_slice(&len.to_le_bytes());
+    v.extend_from_slice(&(ids.len() as u32).to_le_bytes());
+    for id in ids {
+        v.extend_from_slice(&id.to_le_bytes());
+    }
+    v
+}
+
+/// Archivo v6 de una imagen con una distancia (id 2) y `count` registros
+/// de documento (`records`, concatenados). `next_id` = 100.
+fn v6_file(records: &[Vec<u8>], count: u32) -> Vec<u8> {
+    let rec = measurement_record(0, 32, &points(&[0.0, 0.0, 3.0, 4.0]));
+    let mut v = one_image_v(6, &rec, 1, 2);
+    v.truncate(v.len() - 4); // sin CRC
+    v.extend_from_slice(&count.to_le_bytes());
+    for r in records {
+        v.extend_from_slice(r);
+    }
+    with_trailer(v)
+}
+
+#[test]
+fn malformed_document_records_are_typed_errors() {
+    let ok = |r: Result<Document, LumError>| r.unwrap();
+    ok(decode(&v6_file(&[lineup_record(&[2], 12)], 1)));
+    // Un archivo v6 debe traer el recuento de registros de documento.
+    let rec = measurement_record(0, 32, &points(&[0.0, 0.0, 3.0, 4.0]));
+    assert!(matches!(
+        decode(&one_image_v(6, &rec, 1, 2)),
+        Err(LumError::Truncated)
+    ));
+    // Recuentos desorbitados o que no caben.
+    for count in [u32::MAX, 257] {
+        assert!(matches!(
+            decode(&v6_file(&[], count)),
+            Err(LumError::Corrupt(_))
+        ));
+    }
+    assert!(matches!(decode(&v6_file(&[], 3)), Err(LumError::Truncated)));
+    let mut huge = vec![0u8];
+    huge.extend_from_slice(&4u32.to_le_bytes());
+    huge.extend_from_slice(&u32::MAX.to_le_bytes());
+    let r = decode(&v6_file(&[huge], 1));
+    assert!(matches!(r, Err(LumError::Corrupt(_))), "{r:?}");
+    let mut wide = vec![0u8];
+    wide.extend_from_slice(&4u32.to_le_bytes());
+    wide.extend_from_slice(&1000u32.to_le_bytes());
+    let r = decode(&v6_file(&[wide], 1));
+    assert!(matches!(r, Err(LumError::Truncated)), "{r:?}");
+    // Longitud declarada incoherente con el recuento.
+    for len in [0, 4, 11, 13, 20] {
+        let r = decode(&v6_file(&[lineup_record(&[2], len)], 1));
+        assert!(
+            matches!(r, Err(LumError::Corrupt(_) | LumError::Truncated)),
+            "{len}: {r:?}"
+        );
+    }
+    // Registro repetido o de tipo desconocido.
+    let r = decode(&v6_file(
+        &[lineup_record(&[2], 12), lineup_record(&[3], 12)],
+        2,
+    ));
+    assert!(matches!(r, Err(LumError::Corrupt(_))), "{r:?}");
+    let mut unknown = lineup_record(&[2], 12);
+    unknown[0] = 9;
+    assert!(matches!(
+        decode(&v6_file(&[unknown], 1)),
+        Err(LumError::UnsupportedFeature(_))
+    ));
+    // Ids que el documento no admite: repetido, 0 o ≥ next_id.
+    assert!(matches!(
+        decode(&v6_file(&[lineup_record(&[2, 2], 20)], 1)),
+        Err(LumError::Invalid(DomainError::AlreadyInLineup(_)))
+    ));
+    for id in [0, 100, u64::MAX] {
+        assert!(matches!(
+            decode(&v6_file(&[lineup_record(&[id], 12)], 1)),
+            Err(LumError::Invalid(DomainError::InvalidIdCounter))
+        ));
+    }
+    // Datos sobrantes tras los registros.
+    let mut extra = v6_file(&[lineup_record(&[2], 12)], 1);
+    extra.splice(extra.len() - 4..extra.len() - 4, [0u8; 3]);
+    assert!(matches!(decode(&fix_crc(extra)), Err(LumError::Corrupt(_))));
+    // Hasta v5 no hay registros de documento: lo que siga a la última
+    // imagen sobra.
+    let mut v5 = v6_file(&[lineup_record(&[2], 12)], 1);
+    v5[8..10].copy_from_slice(&5u16.to_le_bytes());
+    assert!(matches!(decode(&fix_crc(v5)), Err(LumError::Corrupt(_))));
 }
