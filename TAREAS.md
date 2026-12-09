@@ -21,7 +21,7 @@ sesiones y para ver de un vistazo qué falta.
 |---|---------|--------|----|
 | 1 | Regla de cabezas | Hecha | #3 |
 | 2 | Ficha guiada del personaje | Hecha | #4 |
-| 3 | Altura con y sin extras | En curso | — |
+| 3 | Altura con y sin extras | En revisión | #6 |
 | 4 | Contorno estimado (busto, cintura, cadera) | Pendiente | — |
 | 5 | Comparativa entre personajes | Pendiente | — |
 | 6 | Líneas guía y niveles | Pendiente | — |
@@ -202,12 +202,21 @@ abajo), y cuánto añade cada extra.
 - [x] Tests de interfaz: camino corto (coronilla, suelo, punto más alto,
       Intro) y ficha con los doce puntos.
 - [x] El texto de ayuda más largo no se monta sobre los controles de zoom.
+- [x] La fila de botones del modo guiado va por encima de la franja
+      inferior y no se cruza con la barra de zoom en ventanas estrechas.
 
 **Cierre**
 
-- [ ] Verificación independiente (verificador).
-- [ ] `CLAUDE.md` al día.
-- [ ] Pull request abierto.
+- [x] Verificación independiente (verificador): apta; sus observaciones
+      están aplicadas.
+- [x] `CLAUDE.md` al día.
+- [x] Pull request abierto.
+
+**Pendiente conocido**
+
+- Una planta (o un suelo) marcada muy arriba deja vacíos casi todos los
+  valores, pero brazo/estatura sigue saliendo con un número absurdo y sin
+  aviso. Convendría avisar cuando un punto queda claramente fuera de sitio.
 
 ## 4. Contorno estimado (busto, cintura, cadera)
 

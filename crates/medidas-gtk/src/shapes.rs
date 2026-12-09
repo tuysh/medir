@@ -107,6 +107,10 @@ fn head_ruler_outline(r: &HeadRuler) -> Vec<Stroke> {
     out
 }
 
+/// Holgura (px) para que un extra justo sobre la coronilla o la planta no
+/// cuente como mal colocado.
+const EXTRA_SLACK: f64 = 1e-6;
+
 /// Ficha del personaje: eje del cuerpo (coronilla→base, `Sheet::base`: la
 /// planta si está y si no el suelo) con marcas en los extremos; con el punto
 /// más alto, prolongación desde la coronilla hasta su proyección y, con la
@@ -116,10 +120,6 @@ fn head_ruler_outline(r: &HeadRuler) -> Vec<Stroke> {
 /// una marca perpendicular en la proyección del punto sobre el eje y, si el
 /// punto no cae sobre él, una guía hasta esa proyección; segmento
 /// hombro–hombro y camino del brazo (el del «otro hombro»).
-/// Holgura (px) para que un extra justo sobre la coronilla o la planta no
-/// cuente como mal colocado.
-const EXTRA_SLACK: f64 = 1e-6;
-
 fn sheet_outline(s: &Sheet) -> Vec<Stroke> {
     let (crown, base) = (s.crown(), s.base());
     let mut out = vec![Stroke::main(vec![crown, base])];

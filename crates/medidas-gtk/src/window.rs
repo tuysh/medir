@@ -187,7 +187,6 @@ pub fn build(app: &gtk::Application) -> Rc<Ui> {
 
     let hint = gtk::Label::new(None);
     hint.add_css_class("hint");
-    hint.set_max_width_chars(48);
     hint.set_xalign(0.0);
     hint.set_can_target(false);
     // Barra del modo guiado de la ficha, junto al texto de ayuda.
@@ -276,7 +275,6 @@ pub fn build(app: &gtk::Application) -> Rc<Ui> {
             let avail =
                 (overlay.width() - zoom.width() - 2 * HINT_MARGIN - 8 - HINT_MARGIN).max(40);
             let (_, text) = hint.preferred_size();
-            let (_, bar) = guide_root.preferred_size();
             let bottom = overlay.height() - HINT_MARGIN;
             let (w, h, y) = if is_hint {
                 (
@@ -285,11 +283,14 @@ pub fn build(app: &gtk::Application) -> Rc<Ui> {
                     bottom - text.height(),
                 )
             } else {
-                (
-                    bar.width().min(avail),
-                    bar.height(),
-                    bottom - text.height() - 6 - bar.height(),
-                )
+                // Por encima de la fila inferior entera (texto y barra de
+                // zoom): nunca comparte franja con ella. Ancho natural,
+                // nunca menos que el mínimo.
+                let (min, nat) = guide_root.preferred_size();
+                let top =
+                    (bottom - text.height()).min(overlay.height() - zoom.height() - HINT_MARGIN);
+                let w = nat.width().min(overlay.width() - 2 * HINT_MARGIN);
+                (w.max(min.width()), nat.height(), top - 6 - nat.height())
             };
             Some(gtk::gdk::Rectangle::new(HINT_MARGIN, y.max(0), w, h))
         }

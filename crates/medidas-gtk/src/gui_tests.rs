@@ -1537,7 +1537,13 @@ fn gui_hint_never_overlaps_zoom_bar() {
         pump();
         let h = ui.hint.compute_bounds(&overlay).unwrap();
         let z = zoombar.compute_bounds(&overlay).unwrap();
-        let g = ui.guide.root.compute_bounds(&overlay).unwrap();
+        let rect = |w: &gtk::Widget| w.compute_bounds(&overlay).unwrap();
+        let apart = |a: &gtk::graphene::Rect, b: &gtk::graphene::Rect| {
+            a.x() + a.width() <= b.x()
+                || b.x() + b.width() <= a.x()
+                || a.y() + a.height() <= b.y()
+                || b.y() + b.height() <= a.y()
+        };
         eprintln!(
             "{what}: overlay {} hint {}..{} zoom {}",
             overlay.width(),
@@ -1546,13 +1552,25 @@ fn gui_hint_never_overlaps_zoom_bar() {
             z.x()
         );
         assert!(
-            h.x() + h.width() <= z.x(),
+            apart(&h, &z),
             "{what}: el texto de ayuda invade la barra de zoom"
         );
-        assert!(
-            g.x() + g.width() <= z.x(),
-            "{what}: la barra del modo guiado invade la barra de zoom"
-        );
+        for b in [&ui.guide.back, &ui.guide.skip, &ui.guide.finish] {
+            let r = rect(b.upcast_ref());
+            assert!(
+                apart(&r, &z),
+                "{what}: el botón «{}» invade la barra de zoom ({}..{} frente a {}..)",
+                b.label().unwrap_or_default(),
+                r.x(),
+                r.x() + r.width(),
+                z.x()
+            );
+            assert!(
+                apart(&r, &h),
+                "{what}: el botón «{}» se cruza con el texto",
+                b.label().unwrap_or_default()
+            );
+        }
     };
     check(&ui, "tamaño inicial");
     // Ventana más pequeña: el texto se recorta con elipsis.
