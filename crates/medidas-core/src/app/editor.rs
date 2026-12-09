@@ -839,7 +839,7 @@ impl Editor {
 /// Camino que representa la longitud de una medida.
 fn length_path(shape: &Shape) -> Result<Vec<Point>, DomainError> {
     match shape {
-        Shape::Distance(_) | Shape::Polyline(_) => Ok(shape.points().to_vec()),
+        Shape::Distance(_) | Shape::Polyline(_) | Shape::Division(_) => Ok(shape.points().to_vec()),
         Shape::Projected(p) => {
             let [a, b] = [p.points()[0], p.points()[1]];
             let end = match p.axis() {

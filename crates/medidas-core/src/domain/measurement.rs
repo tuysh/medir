@@ -66,6 +66,17 @@ pub enum Reading<'a> {
         height: Quantity<'a>,
         area: Quantity<'a>,
     },
+    Ellipse {
+        x: Quantity<'a>,
+        y: Quantity<'a>,
+        perimeter: Quantity<'a>,
+        area: Quantity<'a>,
+    },
+    Division {
+        total: Quantity<'a>,
+        step: Quantity<'a>,
+        parts: u16,
+    },
     /// Regla de cabezas: cuántas cabezas mide el personaje (adimensional),
     /// su estatura y el alto de su cabeza en la unidad de visualización.
     HeadRuler {
@@ -298,6 +309,17 @@ impl fmt::Display for Reading<'_> {
                 height,
                 area,
             } => write!(f, "{width} × {height} · {area}"),
+            Reading::Ellipse {
+                x,
+                y,
+                perimeter,
+                area,
+            } => {
+                write!(f, "{x} × {y} · perímetro {perimeter} · área {area}")
+            }
+            Reading::Division { total, step, parts } => {
+                write!(f, "{total} · {parts} partes de {step}")
+            }
             Reading::HeadRuler { heads, stature, .. } => {
                 write_estimate(f, heads.value, heads.margin, " cabezas")?;
                 write!(f, " · {stature}")

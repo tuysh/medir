@@ -287,7 +287,7 @@ fn linked_depth(
 /// P = π·s·g(h); ∂h/∂a = 4b(a − b)/s³, ∂h/∂b = −4a(a − b)/s³;
 /// g'(h) = 3/(10 + q) + 9h/(2q(10 + q)²); ∂P/∂x = π(g + s·g'·∂h/∂x).
 /// q ≥ 1 porque h ∈ [0, 1], así que nada se divide por cero si s > 0.
-fn ellipse_perimeter(a: f64, b: f64) -> (f64, f64, f64) {
+pub(super) fn ellipse_perimeter(a: f64, b: f64) -> (f64, f64, f64) {
     let s = a + b;
     if s.is_nan() || s <= 0.0 {
         return (0.0, 0.0, 0.0);

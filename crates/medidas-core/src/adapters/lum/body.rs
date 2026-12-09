@@ -98,6 +98,8 @@
 //!   1 enlazada; otro ⇒ `Corrupt`) · id u64 de la medida de profundidad
 //!   (0 sin enlace; distinto de 0 sin enlace ⇒ `Corrupt`). Como en la
 //!   proporción, el id puede no existir en el archivo (medida borrada).
+//!   · 9 elipse (círculo u8: 0 elipse, 1 círculo · 2 puntos; desde v8)
+//!   · 10 división (nº de partes u16 · 2 puntos; desde v8)
 //! punto:      x f64 · y f64
 //! unidad_long: 0 mm · 1 cm · 2 m · 3 in · 4 ft
 //! ```
@@ -107,11 +109,11 @@ use std::io::{Read, Write};
 use super::codec::{Input, Output};
 use super::LumError;
 use crate::domain::{
-    Angle, Axis, CustomUnit, Distance, Document, DomainError, Girth, GirthZone, Guide, GuideId,
-    GuideOrientation, HeadRuler, ImageBytes, ImageId, ImageParts, Landmark, LengthUnit,
-    Measurement, MeasurementId, Point, Polyline, Projected, Ratio, RealLength, Rectangle,
-    Reference, ReferenceId, ReferenceImage, ReferenceKind, ReferenceSource, Shape, Sheet, Unit,
-    UnitId, MAX_NAME_BYTES, MAX_PATH_POINTS,
+    Angle, Axis, CustomUnit, Distance, Division, Document, DomainError, Ellipse, Girth, GirthZone,
+    Guide, GuideId, GuideOrientation, HeadRuler, ImageBytes, ImageId, ImageParts, Landmark,
+    LengthUnit, Measurement, MeasurementId, Point, Polyline, Projected, Ratio, RealLength,
+    Rectangle, Reference, ReferenceId, ReferenceImage, ReferenceKind, ReferenceSource, Shape,
+    Sheet, Unit, UnitId, MAX_NAME_BYTES, MAX_PATH_POINTS,
 };
 
 // Topes de recuento: los aplican tanto el escritor como el lector, de modo
@@ -164,6 +166,8 @@ const SHAPE_RATIO: u8 = 5;
 const SHAPE_HEAD_RULER: u8 = 6;
 const SHAPE_SHEET: u8 = 7;
 const SHAPE_GIRTH: u8 = 8;
+const SHAPE_ELLIPSE: u8 = 9;
+const SHAPE_DIVISION: u8 = 10;
 
 /// Carga del registro del contorno: 2 puntos + zona + bandera + id.
 const GIRTH_LEN: u64 = 2 * POINT + 1 + 1 + 8;
@@ -182,6 +186,7 @@ const fn shape_since(tag: u8) -> Option<u16> {
         SHAPE_HEAD_RULER => Some(2),
         SHAPE_SHEET => Some(3),
         SHAPE_GIRTH => Some(5),
+        SHAPE_ELLIPSE | SHAPE_DIVISION => Some(8),
         _ => None,
     }
 }
@@ -197,6 +202,8 @@ const fn shape_tag(shape: &Shape) -> u8 {
         Shape::HeadRuler(_) => SHAPE_HEAD_RULER,
         Shape::Sheet(_) => SHAPE_SHEET,
         Shape::Girth(_) => SHAPE_GIRTH,
+        Shape::Ellipse(_) => SHAPE_ELLIPSE,
+        Shape::Division(_) => SHAPE_DIVISION,
         Shape::Ratio(_) => SHAPE_RATIO,
     }
 }
@@ -439,7 +446,8 @@ fn write_shape<W: Write>(out: &mut Output<W>, shape: &Shape) -> Result<(), LumEr
     let len = match shape {
         Shape::Polyline(_) => 4 + points_len,
         Shape::Projected(_) => 1 + points_len,
-        Shape::Sheet(_) => 2 + points_len,
+        Shape::Sheet(_) | Shape::Division(_) => 2 + points_len,
+        Shape::Ellipse(_) => 1 + points_len,
         Shape::Girth(_) => GIRTH_LEN,
         Shape::Ratio(_) => 16,
         Shape::Distance(_) | Shape::Angle(_) | Shape::Rectangle(_) | Shape::HeadRuler(_) => {
@@ -459,6 +467,8 @@ fn write_shape<W: Write>(out: &mut Output<W>, shape: &Shape) -> Result<(), LumEr
             out.u64(r.denominator().raw())?;
         }
         Shape::Sheet(s) => out.u16(s.mask())?,
+        Shape::Ellipse(e) => out.u8(u8::from(e.is_circle()))?,
+        Shape::Division(d) => out.u16(d.parts())?,
         Shape::Girth(g) => {
             // A diferencia de los anteriores, los datos van tras los puntos.
             write_points(out, pts)?;
@@ -797,6 +807,21 @@ fn read_shape<R: Read>(
         }
         SHAPE_SHEET => Shape::Sheet(read_sheet(input, len, version)?),
         SHAPE_GIRTH => Shape::Girth(read_girth(input, len)?),
+        SHAPE_ELLIPSE => {
+            let circle = match input.u8()? {
+                0 => false,
+                1 => true,
+                _ => return Err(LumError::Corrupt("tipo de elipse desconocido")),
+            };
+            let [a, b] = read_fixed(input)?;
+            Shape::Ellipse(Ellipse::new(a, b, circle)?)
+        }
+        SHAPE_DIVISION => {
+            let parts = input.u16()?;
+            let [a, b] = read_fixed(input)?;
+            Shape::Division(Division::new(a, b, parts)?)
+        }
+
         _ => return Err(LumError::UnsupportedFeature("herramienta de medición")),
     })
 }

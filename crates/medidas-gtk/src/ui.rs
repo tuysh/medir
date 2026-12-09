@@ -766,6 +766,18 @@ fn hint_for(st: &State) -> String {
             0 => "Contorno: marca un borde del cuerpo".to_owned(),
             _ => "Contorno: marca el borde opuesto, a la misma altura".to_owned(),
         },
+        Tool::Measure(ToolKind::Circle) => if st.pending.is_empty() {
+            "Círculo · Marca el centro"
+        } else {
+            "Círculo · Marca el borde"
+        }
+        .into(),
+        Tool::Measure(ToolKind::Ellipse) => if st.pending.is_empty() {
+            "Elipse · Marca una esquina del recuadro"
+        } else {
+            "Elipse · Marca la esquina opuesta"
+        }
+        .into(),
         Tool::Measure(ToolKind::HeadRuler) => match st.pending.len() {
             0 => "Regla de cabezas: marca la coronilla".to_owned(),
             1 => "Regla de cabezas: marca el mentón".to_owned(),

@@ -36,6 +36,8 @@
 //! - v6: registros de documento tras las imágenes; el 0, la comparativa.
 //! - v7: registro de documento 1 (líneas guía y suelo de cada imagen).
 //!
+//! - v8: círculo, elipse y división de segmentos.
+//!
 //! **Robustez.** Toda longitud o recuento se contrasta con los bytes que
 //! quedan en el archivo antes de reservar memoria; los valores se validan
 //! con los constructores del dominio. Nada provoca un pánico.
@@ -66,7 +68,7 @@ pub const EXTENSION: &str = "lum";
 pub const MAGIC: [u8; 8] = [0x89, b'L', b'U', b'M', b'\r', b'\n', 0x1A, b'\n'];
 /// Versión de formato más nueva que esta compilación escribe y lee (cada
 /// archivo se escribe con la menor que lo puede representar).
-pub const FORMAT_VERSION: u16 = 7;
+pub const FORMAT_VERSION: u16 = 8;
 
 const HEADER_LEN: u64 = 8 + 2 + 2;
 const TRAILER_LEN: u64 = 4;

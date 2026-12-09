@@ -31,8 +31,8 @@ pub use lineup::{Comparison, ComparisonRow, Contender, MAX_LINEUP};
 pub use measurement::{Bwh, GirthReading, Measurement, Reading, SheetReading, SheetValue};
 pub use presets::{Canon, Preset, PresetFamily, PresetValue};
 pub use tools::{
-    Angle, Axis, Distance, Girth, GirthZone, HeadRuler, Landmark, Polyline, Projected, Ratio,
-    Rectangle, Shape, Sheet, ToolInput, ToolKind, GIRTH_MODEL_UNCERTAINTY,
+    Angle, Axis, Distance, Division, Ellipse, Girth, GirthZone, HeadRuler, Landmark, Polyline,
+    Projected, Ratio, Rectangle, Shape, Sheet, ToolInput, ToolKind, GIRTH_MODEL_UNCERTAINTY,
 };
 pub use units::{
     decimals_for, decimals_for_value, format_number, CustomUnit, Dimension, Estimate, LengthUnit,

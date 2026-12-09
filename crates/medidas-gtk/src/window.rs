@@ -306,7 +306,14 @@ pub fn build(app: &gtk::Application) -> Rc<Ui> {
     let work = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     work.append(&sidebar.root);
     work.append(&gtk::Separator::new(gtk::Orientation::Vertical));
-    work.append(&palette_box);
+    let palette_scroll = gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .vscrollbar_policy(gtk::PolicyType::Automatic)
+        .propagate_natural_width(true)
+        .child(&palette_box)
+        .build();
+    work.append(&palette_scroll);
+
     work.append(&gtk::Separator::new(gtk::Orientation::Vertical));
     work.append(&overlay);
     work.append(&gtk::Separator::new(gtk::Orientation::Vertical));
