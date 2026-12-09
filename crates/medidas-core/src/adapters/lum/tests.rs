@@ -1410,3 +1410,12 @@ fn girth_with_dangling_depth_round_trips() {
         ))
     );
 }
+
+/// (Verificador) El formato reserva el id 0 para «sin enlace»: un registro
+/// con la bandera de enlace y el id 0 no lo puede haber escrito la app.
+#[test]
+fn girth_link_flag_with_id_zero_is_corrupt() {
+    let rec = girth_record(&[0.0, 0.0, 30.0, 0.0], 1, 1, 0, 42);
+    let r = decode(&one_image_v(5, &rec, 1, 2));
+    assert!(matches!(r, Err(LumError::Corrupt(_))), "{r:?}");
+}

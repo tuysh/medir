@@ -560,7 +560,7 @@ fn read_girth<R: Read>(input: &mut Input<R>, len: u64) -> Result<Girth, LumError
     let id = input.u64()?;
     let depth = match (flag, id) {
         (0, 0) => None,
-        (1, id) => Some(MeasurementId::from_raw(id)),
+        (1, id) if id != 0 => Some(MeasurementId::from_raw(id)),
         _ => return Err(LumError::Corrupt("enlace de profundidad")),
     };
     Ok(Girth::new(a, b, zone, depth)?)

@@ -993,7 +993,16 @@ impl Ui {
             let mut candidates = Vec::new();
             for other in doc.images() {
                 for m in other.measurements() {
-                    if m.id() == id || !(is_length(m.shape()) || Some(m.id()) == g.depth()) {
+                    let linked = Some(m.id()) == g.depth();
+                    if m.id() == id || !(is_length(m.shape()) || linked) {
+                        continue;
+                    }
+                    // Una medida de otra imagen solo sirve si las dos están
+                    // calibradas; si no, elegirla solo daría un error.
+                    let comparable = other.id() == active
+                        || (doc.calibration(active).is_some()
+                            && doc.calibration(other.id()).is_some());
+                    if !comparable && !linked {
                         continue;
                     }
                     let label = if other.id() == active {
@@ -1002,6 +1011,15 @@ impl Ui {
                         truncate(&format!("{} · {}", other.name(), m.name()), 36)
                     };
                     candidates.push((m.id(), label));
+                }
+            }
+            // La medida enlazada ya no existe (se borró): se ofrece como
+            // entrada propia. Así el desplegable refleja el estado real en
+            // vez de mostrar «Supuesta», y elegir «Supuesta» es un cambio de
+            // selección que sí desenlaza el contorno.
+            if let Some(d) = g.depth() {
+                if !candidates.iter().any(|(m, _)| *m == d) {
+                    candidates.push((d, "Medida borrada".to_owned()));
                 }
             }
             let (width, depth_text) = match doc.evaluate(active, id) {

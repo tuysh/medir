@@ -191,6 +191,13 @@ impl Girth {
     /// Mostrado en píxeles o en una unidad propia de `image`, la
     /// profundidad equivalente dependería también de s_A y no se suma:
     /// simplificación aceptada para un caso raro.
+    ///
+    /// Lo mismo en una proporción entre dos contornos de la misma imagen
+    /// cuyas profundidades vienen de otra (cintura/cadera de frente con el
+    /// perfil aparte): la escala de `image` se cancela en la proporción,
+    /// pero no en la parte de la profundidad, y la incertidumbre de la otra
+    /// escala se suma como independiente en numerador y denominador. Los
+    /// dos efectos van en sentidos opuestos y son de décimas de punto.
     pub(crate) fn estimates(
         &self,
         doc: &Document,

@@ -2046,3 +2046,41 @@ fn gui_girth_dropdown_lists_release_surface_on_close() {
         );
     }
 }
+
+/// (Verificador) Borrar la medida enlazada con el panel abierto: el
+/// desplegable no debe mostrar «Supuesta» como si lo fuera, y elegir
+/// «Supuesta» tiene que desenlazar el contorno.
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
+fn gui_girth_dangling_depth_can_go_back_to_assumed() {
+    let (_app, ui, dir) = setup();
+    ui.import_paths(vec![png(&dir, "a.png", 400, 600)]);
+    let profile = add_distance(&ui, (0.0, 0.0), (0.0, 40.0));
+    ui.set_tool(Tool::Measure(ToolKind::Girth));
+    ui.canvas_click(50.0, 100.0, 0);
+    ui.canvas_click(150.0, 100.0, 1000);
+    pump();
+    let (id, _) = girths(&ui)[0];
+    let (_, depth_drop) = girth_drops(&ui);
+    depth_drop.set_selected(1);
+    pump();
+    assert_eq!(girth_depth(&ui, id), Some(profile));
+    {
+        let mut st = ui.state.borrow_mut();
+        let img = st.active.unwrap();
+        st.editor.remove_measurement(img, profile).unwrap();
+    }
+    ui.refresh();
+    pump();
+    // El contorno sigue enlazado (pendiente) …
+    assert_eq!(girth_depth(&ui, id), Some(profile));
+    let (_, depth_drop) = girth_drops(&ui);
+    // … y el usuario elige «Supuesta» para salir de ahí.
+    depth_drop.set_selected(0);
+    pump();
+    assert_eq!(
+        girth_depth(&ui, id),
+        None,
+        "elegir «Supuesta» no desenlazó la medida borrada (el desplegable ya mostraba «Supuesta»)"
+    );
+}

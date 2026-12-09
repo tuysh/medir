@@ -22,7 +22,7 @@ sesiones y para ver de un vistazo qué falta.
 | 1 | Regla de cabezas | Hecha | #3 |
 | 2 | Ficha guiada del personaje | Hecha | #4 |
 | 3 | Altura con y sin extras | Hecha | #6 |
-| 4 | Contorno estimado (busto, cintura, cadera) | En curso | — |
+| 4 | Contorno estimado (busto, cintura, cadera) | En revisión | #8 |
 | 5 | Comparativa entre personajes | Pendiente | — |
 | 6 | Líneas guía y niveles | Pendiente | — |
 | 7 | Círculo/elipse y división de segmentos | Pendiente | — |
@@ -277,9 +277,17 @@ el contorno.
 
 **Cierre**
 
-- [ ] Verificación independiente (verificador).
-- [ ] `CLAUDE.md` al día.
-- [ ] Pull request abierto.
+- [x] Verificación independiente (verificador): apta; sus observaciones
+      están aplicadas.
+- [x] `CLAUDE.md` al día.
+- [x] Pull request abierto.
+
+**Pendiente conocido**
+
+- Las proporciones profundidad/ancho supuestas son valores aproximados de
+  un cuerpo adulto real; un personaje estilizado puede apartarse bastante.
+  Convendría poder ajustarlas (por ejemplo, por canon).
+- Los contornos se llaman «Contorno N»; podrían tomar el nombre de su zona.
 
 ## 5. Comparativa entre personajes
 
