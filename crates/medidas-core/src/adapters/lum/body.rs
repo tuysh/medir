@@ -105,7 +105,7 @@ const MAX_REFERENCES: u32 = 10_000;
 const MAX_UNITS: u32 = 10_000;
 const MAX_MEASUREMENTS: u32 = 1_000_000;
 const MAX_POINTS: u32 = MAX_PATH_POINTS as u32;
-const MAX_LINEUP: u32 = MAX_MEASUREMENTS;
+const MAX_LINEUP: u32 = crate::domain::MAX_LINEUP as u32;
 /// Registros de documento: cada tipo va como mucho una vez, así que bastan
 /// muy pocos; el tope solo acota un recuento dañado.
 const MAX_DOCUMENT_RECORDS: u32 = 256;

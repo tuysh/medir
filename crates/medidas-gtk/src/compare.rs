@@ -40,6 +40,9 @@ pub struct CompareWindow {
     pub list: gtk::ListBox,
     ids: RefCell<Vec<MeasurementId>>,
     rows: RefCell<Vec<RowWidgets>>,
+    /// Igualan el ancho de las columnas de altura y de diferencia entre
+    /// filas (cada fila es una caja aparte).
+    columns: [gtk::SizeGroup; 2],
     /// Lo que pinta el dibujo (compartido con su closure de pintado, que no
     /// debe referirse a los widgets de la lista).
     entries: Rc<RefCell<Vec<Entry>>>,
@@ -70,6 +73,18 @@ impl CompareWindow {
         window.set_modal(false);
         window.set_destroy_with_parent(true);
         window.set_hide_on_close(true);
+        // Al destruirse la principal, GTK destruye esta ventana pero no
+        // suelta su enlace con ella mientras alguien la retenga (`Ui`): si
+        // se liberase después, desconectaría señales de una principal ya
+        // liberada. Se suelta aquí, con la principal aún viva.
+        ui.window.connect_destroy(glib::clone!(
+            #[weak]
+            window,
+            move |_| {
+                window.set_transient_for(gtk::Window::NONE);
+                window.destroy();
+            }
+        ));
 
         // Estado vacío.
         let empty = gtk::Box::new(gtk::Orientation::Vertical, 8);
@@ -106,13 +121,18 @@ impl CompareWindow {
         list.set_selection_mode(gtk::SelectionMode::None);
         list.set_activate_on_single_click(false);
         list.add_css_class("boxed-list");
-        list.set_margin_start(12);
-        list.set_margin_end(12);
-        list.set_margin_top(8);
+        // Los márgenes van en el `ScrolledWindow` (no en la lista): así la
+        // lista se recorta en su borde y no pinta fuera de él.
         let scroll = gtk::ScrolledWindow::new();
         scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
         scroll.set_propagate_natural_height(true);
+        scroll.set_min_content_height(64);
         scroll.set_max_content_height(210);
+        scroll.set_vexpand(false);
+        scroll.set_overflow(gtk::Overflow::Hidden);
+        scroll.set_margin_start(12);
+        scroll.set_margin_end(12);
+        scroll.set_margin_top(8);
         scroll.set_child(Some(&list));
         let footer = gtk::Label::new(Some(
             "La primera es la referencia. Doble clic en una fila para ir a su medida · Ctrl+Z deshace.",
@@ -124,7 +144,12 @@ impl CompareWindow {
         footer.set_margin_end(12);
         footer.set_margin_top(6);
         footer.set_margin_bottom(8);
+        // El dibujo se lleva el espacio sobrante; el pie es lo último.
+        canvas.set_vexpand(true);
+        footer.set_vexpand(false);
+        footer.set_valign(gtk::Align::End);
         let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        content.set_overflow(gtk::Overflow::Hidden);
         content.append(&canvas);
         content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
         content.append(&scroll);
@@ -169,6 +194,10 @@ impl CompareWindow {
             list,
             ids: RefCell::default(),
             rows: RefCell::default(),
+            columns: [
+                gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal),
+                gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal),
+            ],
             entries,
         });
         this.list.connect_row_activated(glib::clone!(
@@ -208,7 +237,7 @@ impl CompareWindow {
             }
             rows.clear();
             for id in &ids {
-                let (row, widgets) = build_row(ui, *id);
+                let (row, widgets) = build_row(ui, *id, &self.columns);
                 self.list.append(&row);
                 rows.push(widgets);
             }
@@ -235,18 +264,28 @@ impl CompareWindow {
     }
 }
 
-fn build_row(ui: &Rc<Ui>, id: MeasurementId) -> (gtk::Box, RowWidgets) {
+fn build_row(
+    ui: &Rc<Ui>,
+    id: MeasurementId,
+    columns: &[gtk::SizeGroup; 2],
+) -> (gtk::Box, RowWidgets) {
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     row.set_margin_start(10);
     row.set_margin_end(6);
     row.set_margin_top(4);
     row.set_margin_bottom(4);
+    // `width_chars` es el ancho mínimo con elipsis: el nombre, lo más
+    // importante, conserva uno legible y son altura y diferencia las que
+    // ceden primero (su ancho natural sigue siendo el del texto).
     let name = dim_label("", 40);
+    name.set_width_chars(12);
     name.set_hexpand(true);
     let height = dim_label("", 18);
-    height.set_width_chars(14);
+    height.set_width_chars(8);
     let difference = dim_label("", 30);
-    difference.set_width_chars(22);
+    difference.set_width_chars(10);
+    columns[0].add_widget(&height);
+    columns[1].add_widget(&difference);
     row.append(&name);
     row.append(&height);
     row.append(&difference);
@@ -263,7 +302,14 @@ fn build_row(ui: &Rc<Ui>, id: MeasurementId) -> (gtk::Box, RowWidgets) {
         button.connect_clicked(glib::clone!(
             #[weak]
             ui,
-            move |_| ui.move_lineup_entry(id, delta)
+            move |_| {
+                // Tras mover, la lista se reconstruye y el segundo clic de
+                // un doble clic cae en el botón de la entrada que ocupa
+                // ahora ese sitio: se ignora.
+                if ui.accept_row_action() {
+                    ui.move_lineup_entry(id, delta);
+                }
+            }
         ));
     }
     remove.connect_clicked(glib::clone!(
@@ -272,7 +318,7 @@ fn build_row(ui: &Rc<Ui>, id: MeasurementId) -> (gtk::Box, RowWidgets) {
         move |_| {
             // Tras quitar, la fila de debajo sube bajo el puntero: el
             // segundo clic de un doble clic la quitaría también.
-            if ui.accept_row_removal() {
+            if ui.accept_row_action() {
                 ui.remove_lineup_entry(id);
             }
         }
@@ -424,6 +470,18 @@ fn paint(canvas: &Canvas, entries: &[Entry], snap: &gtk::Snapshot, w: f64, h: f6
         cr.move_to(geo.floor_x.0, y);
         cr.line_to(geo.floor_x.1, y);
         let _ = cr.stroke();
+        // Altura de la referencia: línea fina discontinua tras las barras.
+        if let Some(ry) = geo.reference_y {
+            let (r, g, b, a) = tint(REFERENCE, 0.55);
+            cr.set_source_rgba(r, g, b, a);
+            cr.set_line_width(1.0);
+            cr.set_dash(&[5.0, 4.0], 0.0);
+            let y = ry.round() + 0.5;
+            cr.move_to(geo.floor_x.0, y);
+            cr.line_to(geo.floor_x.1, y);
+            let _ = cr.stroke();
+            cr.set_dash(&[], 0.0);
+        }
         for (i, col) in geo.columns.iter().enumerate() {
             let hue = if i == 0 { REFERENCE } else { BAR };
             let height = geo.floor_y - col.top;

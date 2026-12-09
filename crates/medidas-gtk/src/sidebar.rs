@@ -224,7 +224,7 @@ impl Ui {
                 let exists = ui.state.borrow().editor.document().image(id).is_some();
                 // Ya quitada (segundo clic antes del refresco): no se
                 // sustituye el aviso con «Deshacer» por un error.
-                if !exists || !ui.accept_row_removal() {
+                if !exists || !ui.accept_row_action() {
                     return;
                 }
                 let removed = ui.state.borrow_mut().editor.remove_image(id);

@@ -69,8 +69,8 @@ pub struct Ui {
     /// deben interpretarse como acciones del usuario.
     pub updating: Cell<bool>,
     /// Momento (µs, reloj monótono) de la última pulsación aceptada en un
-    /// botón de quitar de una fila (ver [`Ui::accept_row_removal`]).
-    pub last_row_removal: Cell<Option<i64>>,
+    /// botón de acción de una fila (ver [`Ui::accept_row_action`]).
+    pub last_row_action: Cell<Option<i64>>,
     pub canvas: Canvas,
     pub header: Header,
     pub stack: gtk::Stack,
@@ -597,25 +597,25 @@ impl Ui {
         }
     }
 
-    /// ¿Cuenta esta pulsación de un botón de quitar de una fila (papelera de
-    /// una medida, quitar referencia o imagen)? No, si llega dentro del
-    /// intervalo de doble clic de la anterior aceptada: tras quitar la fila,
-    /// la siguiente sube a su sitio y el segundo clic de un doble clic la
-    /// quitaría también.
-    pub fn accept_row_removal(&self) -> bool {
+    /// ¿Cuenta esta pulsación de un botón de acción de una fila (quitar una
+    /// medida, referencia o imagen; subir, bajar o quitar en la comparativa)?
+    /// No, si llega dentro del intervalo de doble clic de la anterior
+    /// aceptada: tras la acción la lista se reconstruye, otra fila queda bajo
+    /// el puntero y el segundo clic de un doble clic actuaría sobre ella.
+    pub fn accept_row_action(&self) -> bool {
         let now = glib::monotonic_time();
         let interval_us = gtk::Settings::default()
             .map_or(400, |s| s.gtk_double_click_time())
             .max(0) as i64
             * 1000;
         if self
-            .last_row_removal
+            .last_row_action
             .get()
             .is_some_and(|last| now - last < interval_us)
         {
             return false;
         }
-        self.last_row_removal.set(Some(now));
+        self.last_row_action.set(Some(now));
         true
     }
 

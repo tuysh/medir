@@ -494,3 +494,353 @@ fn degenerate_measurement_reports_the_shape_error() {
     close_q(&r.height, 150.0, 0.0);
     assert!(r.difference.is_none());
 }
+
+// Comprobaciones independientes de los márgenes: se contrastan con lo que da
+// `Document::length_in` para cada medida por separado (otra vía de cálculo)
+// y la covarianza de la escala compartida, no repitiendo las fórmulas de
+// `lineup.rs`.
+// ---------------------------------------------------------------------------
+
+/// Imagen con escala imprecisa (tolerancia ± y dos referencias que
+/// discrepan) para que el error de escala pese de verdad.
+fn rough_image(ed: &mut Editor, name: &str, unit: Unit) -> ImageId {
+    let img = ed.add_image(name, vec![1, 2, 3], 1000, 1000).unwrap();
+    ed.add_reference(
+        img,
+        ReferenceSource::CharacterHeight,
+        vec![p(900.0, 0.0), p(900.0, 400.0)],
+        RealLength::with_tolerance(170.0, 6.0, LengthUnit::Centimeter).unwrap(),
+    )
+    .unwrap();
+    ed.add_reference(
+        img,
+        ReferenceSource::CharacterHeight,
+        vec![p(950.0, 0.0), p(950.0, 210.0)],
+        RealLength::with_tolerance(3.0, 0.1, LengthUnit::Foot).unwrap(),
+    )
+    .unwrap();
+    ed.set_display_unit(img, unit).unwrap();
+    img
+}
+
+fn rel_close(a: f64, b: f64) {
+    assert!(
+        (a - b).abs() <= 1e-9 * a.abs().max(b.abs()).max(1.0),
+        "{a} frente a {b}"
+    );
+}
+
+#[test]
+fn margins_match_independent_per_measurement_readings() {
+    use crate::domain::Landmark::{Chin, Crown, Ground};
+    let mut ed = editor(1.7);
+    // Referencia en pulgadas; la otra imagen muestra una unidad propia.
+    let a = rough_image(&mut ed, "a", Unit::Length(LengthUnit::Inch));
+    let b = rough_image(&mut ed, "b", CM);
+    let heads = ed
+        .add_custom_unit(b, "cabezas", p(0.0, 0.0), p(0.0, 33.0))
+        .unwrap();
+    ed.set_display_unit(b, Unit::Custom(heads)).unwrap();
+    // Una ficha en A (referencia), una polilínea en A y una distancia en B.
+    let sheet = ed
+        .add_measurement(
+            a,
+            Shape::sheet(&[
+                (Crown, p(10.0, 20.0)),
+                (Chin, p(10.0, 70.0)),
+                (Ground, p(12.0, 380.0)),
+            ])
+            .unwrap(),
+        )
+        .unwrap();
+    let poly = ed
+        .add_measurement(
+            a,
+            Shape::from_points(
+                ToolKind::Polyline,
+                vec![p(100.0, 0.0), p(110.0, 150.0), p(100.0, 290.0)],
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    let other = ed
+        .add_measurement(
+            b,
+            Shape::from_points(ToolKind::Distance, vec![p(3.0, 1.0), p(40.0, 333.0)]).unwrap(),
+        )
+        .unwrap();
+    for id in [sheet, poly, other] {
+        ed.add_to_lineup(id).unwrap();
+    }
+    let doc = ed.document();
+    let c = doc.compare();
+    assert_eq!(c.unit, LengthUnit::Inch);
+    let inch = Unit::Length(LengthUnit::Inch);
+    let single = |img, id| doc.length_in(img, id, inch).unwrap();
+    let rho = |img| match doc.calibration(img).unwrap() {
+        crate::domain::Calibration::Uniform(s) => s.relative_uncertainty(),
+    };
+    assert!(rho(a) > 0.01, "la escala debía ser imprecisa");
+
+    // Cada altura es la lectura suelta de la medida en pulgadas.
+    for (i, (img, id)) in [(a, sheet), (a, poly), (b, other)].into_iter().enumerate() {
+        let h = &row(&c, i).height;
+        let s = single(img, id);
+        rel_close(h.value, s.value);
+        rel_close(h.margin, s.margin);
+        assert_eq!(h.symbol, "in");
+    }
+    // La cabeza de la ficha coincide con la de su lectura propia.
+    let crate::domain::Reading::Sheet(sr) = doc.evaluate_in(a, sheet, inch).unwrap() else {
+        panic!("no es ficha");
+    };
+    let head = row(&c, 0).head.unwrap();
+    let sr_head = sr.head.unwrap();
+    rel_close(head.value, sr_head.value);
+    rel_close(head.margin, sr_head.margin);
+
+    // Misma imagen: var(Δ) = m₀² + m₁² − 2·cov, cov = H₀·H₁·ρ² (la escala
+    // es la misma variable aleatoria para las dos).
+    let (h0, h1) = (single(a, sheet), single(a, poly));
+    let d = row(&c, 1).difference.unwrap();
+    rel_close(d.value, h1.value - h0.value);
+    let var = h0.margin.powi(2) + h1.margin.powi(2) - 2.0 * h0.value * h1.value * rho(a).powi(2);
+    rel_close(d.margin, var.sqrt());
+    // Razón en la misma imagen: solo los errores de marcado (relativos).
+    let q = row(&c, 1).ratio.unwrap();
+    rel_close(q.value, h1.value / h0.value);
+    let mark_rel =
+        |h: &Quantity<'_>, r: f64| ((h.margin.powi(2) - (h.value * r).powi(2)).sqrt()) / h.value;
+    rel_close(
+        q.margin,
+        q.value * mark_rel(&h0, rho(a)).hypot(mark_rel(&h1, rho(a))),
+    );
+
+    // Imágenes distintas: independientes.
+    let h2 = single(b, other);
+    let d = row(&c, 2).difference.unwrap();
+    rel_close(d.value, h2.value - h0.value);
+    rel_close(d.margin, h0.margin.hypot(h2.margin));
+    let q = row(&c, 2).ratio.unwrap();
+    rel_close(q.value, h2.value / h0.value);
+    rel_close(
+        q.margin,
+        q.value * (h0.margin / h0.value).hypot(h2.margin / h2.value),
+    );
+}
+
+/// Simulación de Monte Carlo (generador propio, sin dependencias) de la
+/// diferencia y la razón en la misma imagen: la escala es UNA variable
+/// aleatoria compartida por las dos alturas. Se compara la desviación
+/// típica simulada con el margen que da `compare`.
+#[test]
+fn same_image_difference_margin_matches_simulation() {
+    let mut ed = editor(1.5);
+    let img = rough_image(&mut ed, "a", CM);
+    let ta = distance(&mut ed, img, 300.0);
+    let tb = distance(&mut ed, img, 200.0);
+    ed.add_to_lineup(ta).unwrap();
+    ed.add_to_lineup(tb).unwrap();
+    let doc = ed.document();
+    let crate::domain::Calibration::Uniform(s) = doc.calibration(img).unwrap();
+    let k = s.meters_per_pixel() / 0.01;
+    let rho = s.relative_uncertainty();
+    // σ de cada longitud en px, sacada de su lectura suelta.
+    let sig = |id, px: f64| {
+        let q = doc.length_in(img, id, CM).unwrap();
+        (q.margin.powi(2) - (px * k * rho).powi(2)).sqrt() / k
+    };
+    let (sa, sb) = (sig(ta, 300.0), sig(tb, 200.0));
+
+    let mut seed: u64 = 0x9E37_79B9_7F4A_7C15;
+    let mut uniform = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 11) as f64 / (1u64 << 53) as f64
+    };
+    let mut gauss = || {
+        let (u1, u2) = (uniform().max(1e-300), uniform());
+        (-2.0 * u1.ln()).sqrt() * (std::f64::consts::TAU * u2).cos()
+    };
+    let n = 200_000;
+    let (mut sd_, mut sd2, mut sq, mut sq2) = (0.0, 0.0, 0.0, 0.0);
+    for _ in 0..n {
+        let scale = k * (1.0 + rho * gauss());
+        let pa = 300.0 + sa * gauss();
+        let pb = 200.0 + sb * gauss();
+        let d = (pb - pa) * scale;
+        let q = (pb * scale) / (pa * scale);
+        sd_ += d;
+        sd2 += d * d;
+        sq += q;
+        sq2 += q * q;
+    }
+    let n = n as f64;
+    let sd_d = (sd2 / n - (sd_ / n).powi(2)).sqrt();
+    let sd_q = (sq2 / n - (sq / n).powi(2)).sqrt();
+    let c = doc.compare();
+    let d = row(&c, 1).difference.unwrap();
+    let q = row(&c, 1).ratio.unwrap();
+    assert!(
+        (sd_d - d.margin).abs() / d.margin < 0.02,
+        "diferencia: simulación {sd_d} frente a núcleo {}",
+        d.margin
+    );
+    assert!(
+        (sd_q - q.margin).abs() / q.margin < 0.02,
+        "razón: simulación {sd_q} frente a núcleo {}",
+        q.margin
+    );
+}
+
+#[test]
+fn set_shape_to_non_length_and_back() {
+    let mut ed = editor(0.0);
+    let img = image(&mut ed, "a", 340.0, 170.0, CM);
+    let m = distance(&mut ed, img, 300.0);
+    ed.add_to_lineup(m).unwrap();
+    let rect = Shape::from_points(ToolKind::Rectangle, vec![p(0.0, 0.0), p(10.0, 10.0)]).unwrap();
+    ed.set_shape(img, m, rect.clone()).unwrap();
+    assert_eq!(
+        ed.document().compare().rows[0].result,
+        Err(DomainError::NotALength)
+    );
+    // Sigue en la lista y se puede quitar; uno no-longitud no se añade.
+    let r2 = ed.add_measurement(img, rect).unwrap();
+    assert_eq!(ed.add_to_lineup(r2), Err(DomainError::NotALength));
+    ed.undo().unwrap(); // alta del rectángulo
+    ed.undo().unwrap(); // set_shape
+    close_q(&row(&ed.document().compare(), 0).height, 150.0, 0.0);
+}
+
+#[test]
+fn out_of_order_undo_and_groups_keep_history_coherent() {
+    let mut ed = editor(0.0);
+    let img = image(&mut ed, "a", 340.0, 170.0, CM);
+    let [a, b, c] = [100.0, 200.0, 300.0].map(|l| distance(&mut ed, img, l));
+    let base = ed.revision();
+    ed.add_to_lineup(a).unwrap();
+    ed.add_to_lineup(b).unwrap();
+    let rev_b = ed.revision();
+    ed.add_to_lineup(c).unwrap();
+    ed.move_in_lineup(b, 0).unwrap();
+    assert_eq!(lineup(&ed), [b, a, c]);
+    // Deshacer fuera de orden el alta de B, aunque después se movió.
+    assert!(ed.can_undo_action(rev_b));
+    assert!(ed.undo_action(rev_b).unwrap());
+    assert_eq!(lineup(&ed), [a, c]);
+    // Deshacer todo en orden vuelve al principio sin que el historial se
+    // descarte por un inverso imposible.
+    while ed.can_undo() {
+        ed.undo().unwrap();
+        let l = lineup(&ed);
+        let mut dedup = l.clone();
+        dedup.sort_by_key(|id| id.raw());
+        dedup.dedup();
+        assert_eq!(dedup.len(), l.len(), "repetidos en {l:?}");
+        if ed.revision() == base {
+            break;
+        }
+    }
+    assert!(lineup(&ed).is_empty());
+    // Y rehacer todo lo devuelve al estado final.
+    while ed.can_redo() {
+        ed.redo().unwrap();
+    }
+    assert_eq!(lineup(&ed), [a, c]);
+
+    // Grupo que falla a medias: nada cambia ni queda en el historial.
+    let before = ed.document().clone();
+    let undo_len = ed.history().undo_len();
+    let r = ed.group(|ed| {
+        ed.remove_from_lineup(a)?;
+        ed.move_in_lineup(c, 0)?;
+        ed.add_to_lineup(c) // repetido: falla
+    });
+    assert_eq!(r, Err(DomainError::AlreadyInLineup(c)));
+    assert_eq!(ed.document(), &before);
+    assert_eq!(ed.history().undo_len(), undo_len);
+    // Grupo correcto: un solo paso de deshacer.
+    ed.group(|ed| {
+        ed.add_to_lineup(b)?;
+        ed.move_in_lineup(b, 0)?;
+        ed.remove_from_lineup(a)
+    })
+    .unwrap();
+    assert_eq!(lineup(&ed), [b, c]);
+    ed.undo().unwrap();
+    assert_eq!(lineup(&ed), [a, c]);
+    // Mover a la misma posición no ensucia el documento.
+    let rev = ed.revision();
+    ed.move_in_lineup(c, 99).unwrap();
+    assert_eq!(ed.revision(), rev);
+    assert_eq!(ed.move_in_lineup(b, 0), Err(DomainError::NotInLineup(b)));
+}
+
+fn ids(range: std::ops::RangeInclusive<u64>) -> Vec<MeasurementId> {
+    range.map(MeasurementId::from_raw).collect()
+}
+
+#[test]
+fn with_lineup_accepts_the_maximum_and_rejects_repeats_at_the_end() {
+    let n = MAX_LINEUP as u64;
+    let doc = || Document::restore(n + 10, 1.0, Vec::new()).unwrap();
+    let ok = doc().with_lineup(ids(1..=n)).unwrap();
+    assert_eq!(ok.lineup().len(), MAX_LINEUP);
+    // Un repetido en la última posición.
+    let mut dup = ids(1..=n);
+    dup[MAX_LINEUP - 1] = MeasurementId::from_raw(7);
+    assert_eq!(
+        doc().with_lineup(dup),
+        Err(DomainError::AlreadyInLineup(MeasurementId::from_raw(7)))
+    );
+}
+
+#[test]
+fn with_lineup_rejects_more_than_the_maximum() {
+    let n = MAX_LINEUP as u64 + 1;
+    let doc = Document::restore(n + 10, 1.0, Vec::new()).unwrap();
+    assert_eq!(
+        doc.with_lineup(ids(1..=n)).map(|_| ()),
+        Err(DomainError::LineupFull)
+    );
+}
+
+#[test]
+fn add_to_lineup_stops_at_the_maximum() {
+    let mut ed = editor(0.0);
+    let img = image(&mut ed, "a", 100.0, 100.0, CM);
+    let real = distance(&mut ed, img, 50.0);
+    // Lista llena de entradas pendientes (ids que ya no existen).
+    let doc = Document::restore(
+        ed.document().next_id() + MAX_LINEUP as u64,
+        0.0,
+        ed.document().images().to_vec(),
+    )
+    .unwrap();
+    let first = ed.document().next_id();
+    ed.document = doc
+        .with_lineup(ids(first..=first + MAX_LINEUP as u64 - 2))
+        .unwrap();
+    assert_eq!(ed.document().lineup().len(), MAX_LINEUP - 1);
+    ed.add_to_lineup(real).unwrap();
+    assert_eq!(ed.document().lineup().len(), MAX_LINEUP);
+    // Ya no cabe otra: aunque sea una medida real, lo impide el tope.
+    let other = distance(&mut ed, img, 60.0);
+    assert_eq!(ed.add_to_lineup(other), Err(DomainError::LineupFull));
+    assert_eq!(ed.document().lineup().len(), MAX_LINEUP);
+}
+
+#[test]
+fn sub_threshold_length_reads_as_zero_length() {
+    let mut ed = editor(0.0);
+    let img = image(&mut ed, "a", 100.0, 100.0, CM);
+    let tiny = distance(&mut ed, img, 1e-7);
+    let good = distance(&mut ed, img, 50.0);
+    ed.add_to_lineup(tiny).unwrap();
+    ed.add_to_lineup(good).unwrap();
+    let c = ed.document().compare();
+    assert_eq!(c.rows[0].result, Err(DomainError::ZeroLength));
+    assert!(row(&c, 1).difference.is_none());
+}

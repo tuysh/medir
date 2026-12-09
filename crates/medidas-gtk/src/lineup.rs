@@ -100,16 +100,15 @@ pub fn difference_text(diff: &Quantity<'_>, ratio: Option<Estimate>) -> String {
     }
     .to_string();
     let number = magnitude.split(' ').next().unwrap_or("");
-    let sign = if !diff.value.is_finite() || number.chars().all(|c| c == '0' || c == ',') {
-        ""
-    } else {
-        sign_of(diff.value)
-    };
+    // Si lo mostrado es 0, ni signo ni porcentaje con signo.
+    let zero = !diff.value.is_finite() || number.chars().all(|c| c == '0' || c == ',');
+    let sign = if zero { "" } else { sign_of(diff.value) };
     let mut text = format!("{sign}{magnitude}");
     if let Some(p) = ratio
         .map(|r| (r.value - 1.0) * 100.0)
         .filter(|p| p.is_finite())
     {
+        let p = if zero { 0.0 } else { p };
         text.push_str(&format!(" ({})", percent_text(p)));
     }
     text
@@ -180,6 +179,10 @@ pub struct Layout {
     pub floor_x: (f64, f64),
     /// Parte alta del rótulo con el nombre (bajo el suelo).
     pub name_top: f64,
+    /// Y de la altura de la referencia (la primera entrada), para la línea
+    /// discontinua que la prolonga; `None` si no es válida. Va de un
+    /// extremo a otro de `floor_x`.
+    pub reference_y: Option<f64>,
     pub columns: Vec<Column>,
 }
 
@@ -214,7 +217,7 @@ pub fn layout(w: f64, h: f64, bars: &[Bar]) -> Layout {
     let start = m + (avail - slot * bars.len() as f64).max(0.0) / 2.0;
     let bar_w = (slot * 0.6).clamp(MIN_BAR, MAX_BAR).min(slot);
 
-    let columns = bars
+    let columns: Vec<Column> = bars
         .iter()
         .enumerate()
         .map(|(i, b)| {
@@ -247,6 +250,7 @@ pub fn layout(w: f64, h: f64, bars: &[Bar]) -> Layout {
         floor_y,
         floor_x: (m, (w - m).max(m)),
         name_top: floor_y + GAP,
+        reference_y: columns.first().filter(|c| !c.missing).map(|c| c.top),
         columns,
     }
 }
@@ -272,7 +276,10 @@ mod tests {
     }
 
     fn sane(l: &Layout) {
-        for v in [l.floor_y, l.floor_x.0, l.floor_x.1, l.name_top] {
+        for v in [l.floor_y, l.floor_x.0, l.floor_x.1, l.name_top]
+            .into_iter()
+            .chain(l.reference_y)
+        {
             assert!(v.is_finite() && v >= 0.0, "{l:?}");
         }
         for c in &l.columns {
@@ -363,6 +370,28 @@ mod tests {
             assert!(c.slot_x + c.slot_width <= 600.0 + 1e-9);
         }
         assert!(l.columns[0].bar_width < MAX_BAR);
+    }
+
+    #[test]
+    fn reference_line_follows_the_first_bar() {
+        let l = layout(600.0, 400.0, &[bar(100.0), bar(200.0), bar(50.0)]);
+        assert_eq!(l.reference_y, Some(l.columns[0].top));
+        assert!(l.reference_y.unwrap() > l.columns[1].top);
+        assert!(l.reference_y.unwrap() < l.floor_y);
+        // Referencia con error o sin entradas: sin línea.
+        let l = layout(
+            600.0,
+            400.0,
+            &[
+                Bar {
+                    height: None,
+                    head: None,
+                },
+                bar(5.0),
+            ],
+        );
+        assert_eq!(l.reference_y, None);
+        assert_eq!(layout(600.0, 400.0, &[]).reference_y, None);
     }
 
     #[test]
@@ -492,5 +521,41 @@ mod tests {
         let e = entries(ed.document(), &ed.document().compare());
         assert_eq!(e[0].difference, "Imagen sin calibrar");
         assert_eq!(e[0].name, "Sin escala");
+    }
+
+    // Una diferencia que se muestra como 0 no lleva signo ni porcentaje
+    // distinto de 0.
+    #[test]
+    fn zero_difference_has_zero_percent() {
+        let q = Quantity {
+            value: -0.4,
+            margin: 2.0,
+            unit: medidas_core::Unit::Length(LengthUnit::Centimeter),
+            symbol: "cm",
+            dimension: medidas_core::Dimension::Length,
+        };
+        let t = difference_text(&q, Some(Estimate::new(1.0 - 0.4 / 170.0, 0.01)));
+        assert_eq!(t, "0 cm ± 2 (0 %)");
+    }
+
+    // 60 entradas en la ventana por defecto (720 px) y alturas extremas
+    // juntas: sin NaN, sin solapes de huecos, todo dentro.
+    #[test]
+    fn many_and_extreme_entries_stay_inside() {
+        let mut bars: Vec<Bar> = (0..60).map(|i| bar(1.0 + i as f64)).collect();
+        bars.push(bar(1e300));
+        bars.push(bar(1e-300));
+        bars.push(Bar {
+            height: Some(f64::INFINITY),
+            head: Some(f64::NAN),
+        });
+        let l = layout(720.0, 330.0, &bars);
+        sane(&l);
+        for p in l.columns.windows(2) {
+            assert!(p[0].slot_x + p[0].label_width <= p[1].slot_x + 1e-9);
+        }
+        let last = l.columns.last().unwrap();
+        assert!(last.slot_x + last.slot_width <= 720.0 + 1e-9);
+        assert!(last.missing, "infinito debe tratarse como error");
     }
 }

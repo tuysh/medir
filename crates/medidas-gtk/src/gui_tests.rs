@@ -2349,11 +2349,15 @@ fn gui_lineup_window_close_and_reopen() {
         .unwrap();
     ui.refresh();
     pump();
+    // Oculta, `update_compare` no hace trabajo: las filas siguen como
+    // estaban (no se reconstruyeron).
+    assert_eq!(compare_rows(&ui).len(), 2);
     ui.show_compare();
     pump();
     assert!(compare_window(&ui).window.is_visible());
     assert_eq!(compare_rows(&ui).len(), 1);
-    // Escape la oculta y Ctrl+L desde la ventana principal la reabre.
+    // Cerrar con `window.close()` y volver a abrir con `show_compare()`
+    // la deja visible otra vez.
     compare_window(&ui).window.close();
     pump();
     ui.show_compare();
@@ -2380,4 +2384,201 @@ fn gui_lineup_row_activation_goes_to_the_measurement() {
         ui.state.borrow().selection,
         Some(Owner::Measurement(ids[0]))
     );
+}
+
+// ----- Comparativa: casos adicionales -----
+
+fn compare_keys(ui: &Ui) -> gtk::EventControllerKey {
+    compare_window(ui)
+        .window
+        .observe_controllers()
+        .into_iter()
+        .filter_map(|c| c.ok()?.downcast::<gtk::EventControllerKey>().ok())
+        .next()
+        .expect("la ventana de comparativa no tiene controlador de teclado")
+}
+
+fn press_with(keys: &gtk::EventControllerKey, k: gdk::Key, mods: gdk::ModifierType) -> bool {
+    keys.emit_by_name::<bool>("key-pressed", &[&k.into_glib(), &0u32, &mods])
+}
+
+/// Ctrl+Z / Ctrl+Mayús+Z / Ctrl+Y en la ventana secundaria actúan sobre el
+/// documento y la lista se pone al día; Esc la oculta sin destruirla.
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
+fn gui_lineup_keys_in_compare_window() {
+    let (_app, ui, dir) = setup();
+    let ids = lineup_setup(&ui, &dir);
+    ui.show_compare();
+    pump();
+    let keys = compare_keys(&ui);
+    let ctrl = gdk::ModifierType::CONTROL_MASK;
+    assert!(press_with(&keys, gdk::Key::z, ctrl));
+    pump();
+    assert_eq!(lineup_ids(&ui), [ids[0]]);
+    assert_eq!(compare_rows(&ui).len(), 1);
+    assert!(press_with(
+        &keys,
+        gdk::Key::Z,
+        ctrl | gdk::ModifierType::SHIFT_MASK
+    ));
+    pump();
+    assert_eq!(lineup_ids(&ui), ids);
+    assert_eq!(compare_rows(&ui).len(), 2);
+    assert!(press_with(&keys, gdk::Key::z, ctrl));
+    assert!(press_with(&keys, gdk::Key::y, ctrl));
+    pump();
+    assert_eq!(compare_rows(&ui).len(), 2);
+    // Una tecla cualquiera no se consume.
+    assert!(!press_with(&keys, gdk::Key::a, gdk::ModifierType::empty()));
+    assert!(press_with(
+        &keys,
+        gdk::Key::Escape,
+        gdk::ModifierType::empty()
+    ));
+    pump();
+    let win = compare_window(&ui);
+    assert!(!win.window.is_visible());
+    // Oculta: un cambio no la toca (las filas siguen siendo 2)…
+    ui.state
+        .borrow_mut()
+        .editor
+        .remove_from_lineup(ids[1])
+        .unwrap();
+    ui.refresh();
+    pump();
+    let mut n = 0;
+    while win.list.row_at_index(n).is_some() {
+        n += 1;
+    }
+    assert_eq!(n, 2, "la ventana oculta se actualizó");
+    // …y al volver a mostrarla con Ctrl+L de la ventana principal se pone
+    // al día.
+    WidgetExt::activate_action(&ui.window, "win.compare", None).unwrap();
+    pump();
+    assert!(win.window.is_visible());
+    assert_eq!(compare_rows(&ui).len(), 1);
+    assert!(press_with(&keys, gdk::Key::l, ctrl));
+    pump();
+    assert!(!win.window.is_visible());
+}
+
+/// Abrir otro documento con la ventana abierta: la lista pasa a ser la del
+/// documento nuevo y sus botones actúan sobre él; las filas viejas se
+/// liberan.
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
+fn gui_lineup_open_other_document_with_window_open() {
+    let (_app, ui, dir) = setup();
+    lineup_setup(&ui, &dir);
+    ui.show_compare();
+    pump();
+    assert_eq!(compare_rows(&ui).len(), 2);
+    let old_row = compare_window(&ui)
+        .list
+        .row_at_index(0)
+        .unwrap()
+        .downgrade();
+
+    // Documento nuevo con una sola entrada (mismos ids bajos).
+    let bytes = std::fs::read(png(&dir, "c.png", 100, 100)).unwrap();
+    let mut ed = medidas_core::Editor::new();
+    let img = ed.add_image("Carla", bytes, 100, 100).unwrap();
+    ed.add_reference(
+        img,
+        medidas_core::ReferenceSource::CharacterHeight,
+        vec![Point::new(0.0, 0.0), Point::new(0.0, 50.0)],
+        medidas_core::RealLength::new(80.0, LengthUnit::Centimeter).unwrap(),
+    )
+    .unwrap();
+    let m = ed
+        .add_measurement(
+            img,
+            Shape::from_points(
+                ToolKind::Height,
+                vec![Point::new(5.0, 0.0), Point::new(5.0, 100.0)],
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    ed.add_to_lineup(m).unwrap();
+    let path = dir.join("c.lum");
+    ed.save_as(&medidas_core::LumStore, path.clone()).unwrap();
+
+    ui.state.borrow_mut().editor = medidas_core::Editor::new(); // abre sin preguntar
+    ui.open_path(path);
+    pump();
+    let rows = compare_rows(&ui);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0][0], "Carla");
+    assert!(rows[0][1].starts_with("160"), "{rows:?}");
+    assert!(
+        old_row.upgrade().is_none(),
+        "fila del documento anterior viva"
+    );
+    compare_button(&ui, 0, "Quitar").emit_clicked();
+    pump();
+    assert!(lineup_ids(&ui).is_empty());
+    assert_eq!(
+        compare_window(&ui).stack.visible_child_name().unwrap(),
+        "empty"
+    );
+}
+
+/// Ninguna closure retiene la ventana de comparativa en fuerte: solo
+/// `Ui::compare` (más la copia local del test).
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
+fn gui_lineup_compare_window_has_no_strong_cycles() {
+    let (_app, ui, dir) = setup();
+    lineup_setup(&ui, &dir);
+    ui.show_compare();
+    pump();
+    compare_button(&ui, 0, "Bajar").emit_clicked();
+    pump();
+    let win = compare_window(&ui);
+    assert_eq!(
+        Rc::strong_count(&win),
+        2,
+        "referencias fuertes a CompareWindow"
+    );
+    let strong_ui = Rc::strong_count(&ui);
+    ui.show_compare();
+    pump();
+    assert_eq!(
+        Rc::strong_count(&ui),
+        strong_ui,
+        "abrir de nuevo retiene Ui"
+    );
+}
+
+/// Cerrar la ventana principal con la comparativa abierta: la secundaria
+/// suelta su enlace con la principal antes de que esta se libere (si no, al
+/// liberarse después desconecta señales de un objeto ya destruido y GLib
+/// lo avisa como crítico).
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
+fn gui_lineup_main_window_closes_with_compare_open() {
+    let (_app, ui, dir) = setup();
+    lineup_setup(&ui, &dir);
+    ui.show_compare();
+    pump();
+    let win = compare_window(&ui);
+    assert!(win.window.is_visible());
+    assert!(win.window.transient_for().is_some());
+    // La principal no se libera hasta que `Ui` suelta su referencia: es
+    // entonces cuando emite `destroy`.
+    let main = ui.window.downgrade();
+    ui.window.destroy();
+    pump();
+    drop(ui);
+    pump();
+    assert!(main.upgrade().is_none(), "la ventana principal sigue viva");
+    assert!(!win.window.is_visible(), "la comparativa sigue visible");
+    assert!(
+        win.window.transient_for().is_none(),
+        "la comparativa sigue enlazada a la ventana principal destruida"
+    );
+    drop(win);
+    pump();
 }

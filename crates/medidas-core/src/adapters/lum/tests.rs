@@ -1598,3 +1598,68 @@ fn malformed_document_records_are_typed_errors() {
     v5[8..10].copy_from_slice(&5u16.to_le_bytes());
     assert!(matches!(decode(&fix_crc(v5)), Err(LumError::Corrupt(_))));
 }
+
+// Daños con el CRC corregido, para que lleguen al
+// lector del cuerpo (el CRC tapa los de `every_bit_flip_is_detected`).
+// Nunca pánico; si algo se acepta, debe volver a guardarse y abrirse igual.
+#[test]
+fn damaged_bodies_with_valid_crc_never_panic() {
+    let bytes = encode(&full_document());
+    assert_eq!(declared_version(&bytes), 6);
+    let body = bytes.len() - 4;
+    for i in 8..body {
+        for v in [0x00u8, 0x01, 0x7F, 0x80, 0xFF, bytes[i] ^ 0x10] {
+            if v == bytes[i] {
+                continue;
+            }
+            let mut damaged = bytes.clone();
+            damaged[i] = v;
+            let damaged = fix_crc(damaged);
+            if let Ok(doc) = decode(&damaged) {
+                let again = encode(&doc);
+                assert_eq!(decode(&again).unwrap(), doc, "byte {i} = {v:#x}");
+            }
+        }
+    }
+    // Truncados con CRC válido en toda la cola (registros de documento).
+    for cut in (body - 64)..body {
+        let mut t = bytes[..cut].to_vec();
+        t.extend_from_slice(&[0; 4]);
+        assert!(decode(&fix_crc(t)).is_err(), "corte {cut} aceptado");
+    }
+}
+
+// Un v6 con la comparativa apuntando a ids de imagen, unidad o
+// referencia (mismo contador) se abre, y sus filas dan error sin pánico.
+#[test]
+fn lineup_ids_of_other_kinds_read_as_pending() {
+    let doc = full_document();
+    let img = doc.images()[0].id();
+    let mut ids = vec![crate::domain::MeasurementId::from_raw(img.raw())];
+    if let Some(r) = doc.images()[0].references().first() {
+        ids.push(crate::domain::MeasurementId::from_raw(r.id().raw()));
+    }
+    let doc = Document::restore(doc.next_id(), doc.marking_error_px(), doc.images().to_vec())
+        .unwrap()
+        .with_lineup(ids.clone())
+        .unwrap();
+    let back = decode(&encode(&doc)).unwrap();
+    assert_eq!(back.lineup(), &ids[..]);
+    for row in back.compare().rows {
+        assert!(matches!(
+            row.result,
+            Err(DomainError::UnknownMeasurement(_))
+        ));
+    }
+}
+
+#[test]
+fn lineup_count_above_the_maximum_is_corrupt() {
+    // El recuento se rechaza antes de reservar o leer ids.
+    let mut rec = vec![0u8];
+    let n = crate::domain::MAX_LINEUP as u32 + 1;
+    rec.extend_from_slice(&4u32.to_le_bytes());
+    rec.extend_from_slice(&n.to_le_bytes());
+    let r = decode(&v6_file(&[rec], 1));
+    assert!(matches!(r, Err(LumError::Corrupt(_))), "{r:?}");
+}

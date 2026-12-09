@@ -321,7 +321,7 @@ pub fn build(app: &gtk::Application) -> Rc<Ui> {
         window: window.clone(),
         state: RefCell::new(State::new()),
         updating: Cell::new(false),
-        last_row_removal: Cell::new(None),
+        last_row_action: Cell::new(None),
         canvas: canvas.clone(),
         header: Header {
             title,

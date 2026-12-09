@@ -270,13 +270,6 @@ impl Shape {
         }
     }
 
-    /// Longitud en píxeles y su desviación, si la forma es una longitud.
-    /// La regla de cabezas y la ficha cuentan como longitud por su
-    /// estatura, que está definida aunque el resto esté mal colocado. El
-    /// contorno **no**: su perímetro no es una longitud recta y no debe
-    /// servir de referencia, unidad, transferencia de escala, cabeza ni
-    /// profundidad de otro contorno (solo cuenta como longitud en las
-    /// proporciones, que leen su perímetro con [`Shape::raw`]).
     /// ¿Cuenta como longitud (admisible en la comparativa, como referencia,
     /// como unidad…)? Mismo criterio que [`Shape::length_px`], sin error de
     /// marcado.
@@ -284,6 +277,13 @@ impl Shape {
         self.length_px(0.0).is_some()
     }
 
+    /// Longitud en píxeles y su desviación, si la forma es una longitud.
+    /// La regla de cabezas y la ficha cuentan como longitud por su
+    /// estatura, que está definida aunque el resto esté mal colocado. El
+    /// contorno **no**: su perímetro no es una longitud recta y no debe
+    /// servir de referencia, unidad, transferencia de escala, cabeza ni
+    /// profundidad de otro contorno (solo cuenta como longitud en las
+    /// proporciones, que leen su perímetro con [`Shape::raw`]).
     pub(crate) fn length_px(&self, marking_error_px: f64) -> Option<(f64, f64)> {
         match self {
             Shape::HeadRuler(t) => return Some((t.stature_px(), path_sigma(marking_error_px, 2))),

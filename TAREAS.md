@@ -23,7 +23,7 @@ sesiones y para ver de un vistazo qué falta.
 | 2 | Ficha guiada del personaje | Hecha | #4 |
 | 3 | Altura con y sin extras | Hecha | #6 |
 | 4 | Contorno estimado (busto, cintura, cadera) | Hecha | #8 |
-| 5 | Comparativa entre personajes | En curso | #11 |
+| 5 | Comparativa entre personajes | En revisión | #11 |
 | 6 | Líneas guía y niveles | Pendiente | — |
 | 7 | Círculo/elipse y división de segmentos | Pendiente | — |
 | 8 | Exportar la ficha | Pendiente | — |
@@ -356,9 +356,21 @@ escala, con suelo común y la diferencia de altura.
 
 **Cierre**
 
-- [ ] Verificación independiente (verificador).
-- [ ] `CLAUDE.md` al día.
-- [ ] Pull request abierto.
+- [x] Verificación independiente (verificador): apta; sus observaciones
+      están aplicadas.
+- [x] `CLAUDE.md` al día.
+- [x] Pull request abierto.
+
+**Pendiente conocido**
+
+- El dibujo son barras a escala, no la silueta de cada personaje. Recortar
+  cada personaje de su imagen exigiría decodificar las imágenes de una en
+  una y guardar miniaturas.
+- Si una imagen se calibró transfiriendo la escala desde otra, sus escalas
+  están relacionadas, pero la comparativa las trata como independientes: el
+  margen de la diferencia sale algo mayor de lo necesario.
+- Una entrada cuya medida se borró se queda en la lista como «Medida
+  borrada» hasta que se quita a mano o se deshace el borrado.
 
 ## 6. Líneas guía y niveles
 

@@ -17,11 +17,17 @@
 //!
 //! El error de marcado de cada medida entra una sola vez en cada resultado.
 
+use super::geometry;
 use super::units::{quotient, scale_estimate};
 use super::{
     Calibration, Dimension, Document, DomainError, Estimate, ImageId, LengthUnit, MeasurementId,
     Quantity, Shape, UniformScale, Unit,
 };
+
+/// Máximo de entradas de la comparativa. Lo aplican el dominio
+/// ([`Document::with_lineup`], `Editor::add_to_lineup`) y el lector `.lum`,
+/// así que todo lo que se puede guardar se puede volver a abrir.
+pub const MAX_LINEUP: usize = 10_000;
 
 /// Lectura de la comparativa ([`Document::compare`]).
 #[derive(Debug, Clone, PartialEq)]
@@ -83,7 +89,7 @@ impl Entry {
         let shape: &Shape = m.shape();
         let (px, sigma) = shape.length_px(e).ok_or(DomainError::NotALength)?;
         // También descarta NaN.
-        if px.is_nan() || px <= 0.0 {
+        if geometry::below_min_length(px) {
             // El error propio de la forma si lo tiene (regla, ficha); si no,
             // longitud nula.
             return Err(match shape.raw(doc, img.id()) {

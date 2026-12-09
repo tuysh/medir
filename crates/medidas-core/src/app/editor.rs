@@ -9,7 +9,7 @@ use super::ports::DocumentStore;
 use crate::domain::{
     normalize_name, validate_marking_error, Axis, CustomUnit, Document, DomainError, Girth,
     GirthZone, ImageBytes, ImageId, Measurement, MeasurementId, Point, Preset, RealLength,
-    Reference, ReferenceId, ReferenceImage, ReferenceSource, Shape, Unit, UnitId,
+    Reference, ReferenceId, ReferenceImage, ReferenceSource, Shape, Unit, UnitId, MAX_LINEUP,
 };
 
 /// Entradas de deshacer que se conservan por defecto. Cada entrada ocupa
@@ -686,6 +686,9 @@ impl Editor {
             .is_none()
         {
             return Err(DomainError::NotALength);
+        }
+        if self.document.lineup().len() >= MAX_LINEUP {
+            return Err(DomainError::LineupFull);
         }
         self.commit(Change::InsertLineup {
             index: usize::MAX,

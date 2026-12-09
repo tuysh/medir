@@ -107,6 +107,8 @@ pub enum DomainError {
     AlreadyInLineup(MeasurementId),
     /// La medida no está en la comparativa.
     NotInLineup(MeasurementId),
+    /// La comparativa ya tiene el máximo de entradas ([`crate::MAX_LINEUP`]).
+    LineupFull,
 }
 
 impl fmt::Display for DomainError {
@@ -177,6 +179,7 @@ impl fmt::Display for DomainError {
             }
             AlreadyInLineup(id) => write!(f, "la medida {} ya está en la comparativa", id.raw()),
             NotInLineup(id) => write!(f, "la medida {} no está en la comparativa", id.raw()),
+            LineupFull => f.write_str("la comparativa ya tiene el máximo de entradas"),
         }
     }
 }

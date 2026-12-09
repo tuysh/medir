@@ -525,7 +525,7 @@ impl Ui {
             #[weak(rename_to = ui)]
             self,
             move |_| {
-                if !ui.accept_row_removal() {
+                if !ui.accept_row_action() {
                     return;
                 }
                 let image = ui
@@ -599,7 +599,7 @@ impl Ui {
             #[weak(rename_to = ui)]
             self,
             move |_| {
-                if !ui.accept_row_removal() {
+                if !ui.accept_row_action() {
                     return;
                 }
                 // Aplazado: borrar refresca la lista y quitaría esta fila

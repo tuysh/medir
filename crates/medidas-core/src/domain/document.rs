@@ -4,6 +4,7 @@ use super::tools::{Ratio, RawReading, ToolKind};
 use super::{
     Bwh, Calibration, Canon, Dimension, DomainError, Estimate, GirthReading, GirthZone, LengthUnit,
     Measurement, Quantity, Reading, RealLength, ReferenceImage, Shape, SheetReading, Unit,
+    MAX_LINEUP,
 };
 
 macro_rules! id_type {
@@ -112,18 +113,25 @@ impl Document {
 
     /// Completa un documento reconstruido con [`Document::restore`] con su
     /// comparativa (persistencia). Rechaza ids repetidos
-    /// ([`DomainError::AlreadyInLineup`]) y los que el contador no pudo
+    /// ([`DomainError::AlreadyInLineup`]), más de [`MAX_LINEUP`] entradas
+    /// ([`DomainError::LineupFull`]) y los que el contador no pudo
     /// asignar, 0 o ≥ `next_id` ([`DomainError::InvalidIdCounter`]). Admite
     /// ids de medidas que ya no existen: una entrada cuya medida se borró es
     /// un estado válido que debe sobrevivir a guardar y abrir.
     pub fn with_lineup(mut self, lineup: Vec<MeasurementId>) -> Result<Self, DomainError> {
-        for (i, id) in lineup.iter().enumerate() {
-            if id.raw() == 0 || id.raw() >= self.next_id {
-                return Err(DomainError::InvalidIdCounter);
-            }
-            if lineup[..i].contains(id) {
-                return Err(DomainError::AlreadyInLineup(*id));
-            }
+        if lineup.len() > MAX_LINEUP {
+            return Err(DomainError::LineupFull);
+        }
+        if lineup
+            .iter()
+            .any(|id| id.raw() == 0 || id.raw() >= self.next_id)
+        {
+            return Err(DomainError::InvalidIdCounter);
+        }
+        let mut sorted = lineup.clone();
+        sorted.sort_unstable();
+        if let Some(w) = sorted.windows(2).find(|w| w[0] == w[1]) {
+            return Err(DomainError::AlreadyInLineup(w[0]));
         }
         self.lineup = lineup;
         Ok(self)
