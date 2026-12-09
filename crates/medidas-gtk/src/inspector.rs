@@ -89,6 +89,7 @@ enum Panel {
     HeadRuler,
     Sheet,
     Girth,
+    Division,
 }
 
 fn set_text_if_changed(label: &gtk::Label, text: &str) {
@@ -725,6 +726,7 @@ impl Ui {
                     img.measurement(id).and_then(|m| match m.shape() {
                         Shape::HeadRuler(_) => Some((id, m.name().to_owned(), Panel::HeadRuler)),
                         Shape::Sheet(_) => Some((id, m.name().to_owned(), Panel::Sheet)),
+                        Shape::Division(_) => Some((id, m.name().to_owned(), Panel::Division)),
                         Shape::Girth(_) => Some((id, m.name().to_owned(), Panel::Girth)),
                         s if is_length(s) => Some((
                             id,
@@ -799,6 +801,16 @@ impl Ui {
             sel_box.append(&error);
             sel_box.append(&grid);
             self.update_sheet_panel();
+            return;
+        }
+        if panel == Panel::Division {
+            let edit = gtk::Button::with_label("Cambiar número de partes…");
+            sel_box.append(&edit);
+            edit.connect_clicked(glib::clone!(
+                #[weak(rename_to = ui)]
+                self,
+                move |_| ui.configure_division(id)
+            ));
             return;
         }
         let segment = matches!(panel, Panel::Length { segment: true });

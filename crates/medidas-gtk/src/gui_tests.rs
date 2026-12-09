@@ -2650,3 +2650,59 @@ fn gui_guides_place_snap_drag_and_restore_ground() {
         Some(ground)
     );
 }
+
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
+fn gui_circle_ellipse_and_configurable_division() {
+    use medidas_core::Reading;
+    let (_app, ui, dir) = setup();
+    ui.import_paths(vec![png(&dir, "figuras.png", 200, 200)]);
+    pump();
+    for kind in [ToolKind::Circle, ToolKind::Ellipse, ToolKind::Division] {
+        ui.set_tool(Tool::Measure(kind));
+        let (a, b) = {
+            let st = ui.state.borrow();
+            (
+                st.view.to_screen(Point::new(30.0, 25.0)),
+                st.view.to_screen(Point::new(90.0, 80.0)),
+            )
+        };
+        ui.canvas_click(a.0, a.1, 1000);
+        ui.canvas_click(b.0, b.1, 2000);
+        let st = ui.state.borrow();
+        assert_eq!(
+            st.active_image()
+                .unwrap()
+                .measurements()
+                .last()
+                .unwrap()
+                .shape()
+                .kind(),
+            kind
+        );
+    }
+    button(&ui.inspector.sel_box, "Cambiar número de partes…").emit_clicked();
+    let modal = gtk::Window::list_toplevels()
+        .into_iter()
+        .filter_map(|w| w.downcast::<gtk::Window>().ok())
+        .find(|w| w.is_visible() && w.title().as_deref() == Some("Dividir el segmento"))
+        .unwrap();
+    find::<gtk::SpinButton>(&modal, |_| true)
+        .unwrap()
+        .set_value(6.0);
+    button(&modal, "Aplicar").emit_clicked();
+    pump();
+    let parts = || {
+        let st = ui.state.borrow();
+        let img = st.active_image().unwrap();
+        let id = img.measurements()[2].id();
+        let Reading::Division { parts, .. } = st.editor.document().evaluate(img.id(), id).unwrap()
+        else {
+            panic!()
+        };
+        parts
+    };
+    assert_eq!(parts(), 6);
+    ui.undo();
+    assert_eq!(parts(), 3);
+}

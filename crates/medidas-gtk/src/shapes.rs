@@ -60,6 +60,38 @@ pub fn outline(shape: &Shape) -> Vec<Stroke> {
                 closed: true,
             }]
         }
+        Shape::Ellipse(e) => {
+            let (w, h) = e.diameters();
+            let c = e.center();
+            vec![Stroke {
+                points: (0..96)
+                    .map(|i| {
+                        let (sin, cos) = (std::f64::consts::TAU * f64::from(i) / 96.0).sin_cos();
+                        Point::new(c.x + w * 0.5 * cos, c.y + h * 0.5 * sin)
+                    })
+                    .collect(),
+                guide: false,
+                closed: true,
+            }]
+        }
+        Shape::Division(d) => {
+            let a = d.points()[0];
+            let b = d.points()[1];
+            let mut strokes = vec![Stroke::main(vec![a, b])];
+            let (dx, dy) = (b.x - a.x, b.y - a.y);
+            let len = dx.hypot(dy);
+            if len > 0.0 {
+                let half = (len / f64::from(d.parts()) / 3.0).min(10.0);
+                let (x, y) = (-dy / len * half, dx / len * half);
+                strokes.extend(d.marks().map(|p| {
+                    Stroke::guide(vec![
+                        Point::new(p.x - x, p.y - y),
+                        Point::new(p.x + x, p.y + y),
+                    ])
+                }));
+            }
+            strokes
+        }
         Shape::HeadRuler(r) => head_ruler_outline(r),
         Shape::Sheet(s) => sheet_outline(s),
         Shape::Ratio(_) => Vec::new(),
@@ -295,11 +327,16 @@ pub fn label_anchor(shape: &Shape) -> Option<Point> {
     let mid = |a: Point, b: Point| Point::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0);
     match shape {
         Shape::Girth(_) => Some(girth_top(shape.points())),
-        Shape::Distance(_) | Shape::Projected(_) => {
+        Shape::Distance(_) | Shape::Projected(_) | Shape::Division(_) => {
             let main = outline(shape).into_iter().next()?;
             Some(mid(main.points[0], main.points[1]))
         }
         Shape::Polyline(p) => Some(path_midpoint(p.points())),
+        Shape::Ellipse(e) => {
+            let c = e.center();
+            Some(Point::new(c.x, c.y - e.diameters().1 * 0.5))
+        }
+
         Shape::Angle(a) => Some(a.points()[1]),
         // La etiqueta se dibuja por encima del ancla: en la coronilla queda
         // sobre la cabeza y no tapa el esqueleto.

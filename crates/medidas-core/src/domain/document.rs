@@ -207,6 +207,7 @@ impl Document {
             .measurement(id)
             .ok_or(DomainError::UnknownMeasurement(id))?;
         let e = self.marking_error_px;
+        let length = |estimate| img.quantity(estimate, Dimension::Length, unit, e);
         Ok(match m.shape().raw(self, image)? {
             RawReading::Length { px, sigma } => {
                 Reading::Length(img.quantity(Estimate::new(px, sigma), Dimension::Length, unit, e))
@@ -225,6 +226,25 @@ impl Document {
                     unit,
                     e,
                 ),
+            },
+            RawReading::Ellipse {
+                x,
+                y,
+                perimeter,
+                area,
+            } => Reading::Ellipse {
+                x: length(x),
+                y: length(y),
+                perimeter: length(perimeter),
+                area: img.quantity(area, Dimension::Area, unit, e),
+            },
+            RawReading::Division { total, parts } => Reading::Division {
+                total: length(total),
+                step: length(Estimate::new(
+                    total.value / f64::from(parts),
+                    total.margin / f64::from(parts),
+                )),
+                parts,
             },
             RawReading::HeadRuler {
                 stature,

@@ -12,6 +12,7 @@ pub enum DomainError {
     ZeroLength,
     /// Longitud real ≤ 0, NaN, infinita o desorbitada.
     InvalidLength,
+    InvalidParts,
     /// Tolerancia negativa, no finita o mayor o igual que el propio valor.
     InvalidTolerance,
     /// Error de marcado en píxeles negativo, no finito o desorbitado.
@@ -130,6 +131,7 @@ impl fmt::Display for DomainError {
             InvalidPoint => f.write_str("punto con coordenadas no válidas"),
             ZeroLength => f.write_str("los puntos coinciden: la longitud es cero"),
             InvalidLength => f.write_str("la longitud real debe ser un número positivo"),
+            InvalidParts => f.write_str("el segmento necesita entre 2 y 100 partes"),
             InvalidTolerance => f.write_str("la tolerancia debe ser positiva y menor que el valor"),
             InvalidMarkingError => f.write_str("el error de marcado no es válido"),
             InvalidCanon => f.write_str("el número de cabezas del canon no es válido"),

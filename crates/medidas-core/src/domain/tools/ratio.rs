@@ -140,6 +140,8 @@ fn magnitude(
             Magnitude::Spatial(Dimension::Area),
             Estimate::new(width * height, sigma * width.hypot(height)),
         ),
+        RawReading::Ellipse { area, .. } => (Magnitude::Spatial(Dimension::Area), area),
+        RawReading::Division { total, .. } => (Magnitude::Spatial(Dimension::Length), total),
         RawReading::Angle(e) => (Magnitude::Angle, e),
         RawReading::Ratio(_) => return Err(DomainError::NestedRatio),
     };

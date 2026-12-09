@@ -77,6 +77,7 @@ fn document(version: u16) -> Document {
     for kind in ToolKind::ALL {
         let pts = match kind {
             ToolKind::Ratio => continue,
+            ToolKind::Circle | ToolKind::Ellipse | ToolKind::Division if version < 8 => continue,
             ToolKind::HeadRuler if version < 2 => continue,
             ToolKind::Sheet if version < 3 => continue,
             ToolKind::Girth if version < 5 => continue,
@@ -411,7 +412,7 @@ fn declared_version(bytes: &[u8]) -> u16 {
 /// más alto o la planta.
 #[test]
 fn writes_the_minimum_version() {
-    assert_eq!(FORMAT_VERSION, 7);
+    assert_eq!(FORMAT_VERSION, 8);
     assert_eq!(declared_version(&encode(&Document::new())), 1);
     assert_eq!(declared_version(&encode(&document(1))), 1);
     assert_eq!(declared_version(&encode(&document(2))), 2);
@@ -419,7 +420,8 @@ fn writes_the_minimum_version() {
     assert_eq!(declared_version(&encode(&document(4))), 4);
     assert_eq!(declared_version(&encode(&document(5))), 5);
     assert_eq!(declared_version(&encode(&document(6))), 6);
-    assert_eq!(declared_version(&encode(&full_document())), 7);
+    assert_eq!(declared_version(&encode(&document(7))), 7);
+    assert_eq!(declared_version(&encode(&full_document())), 8);
     // Borrar la única regla vuelve a v1.
     let mut ed = Editor::new();
     let img = ed.add_image("a", vec![1], 10, 10).unwrap();
@@ -1644,7 +1646,7 @@ fn malformed_document_records_are_typed_errors() {
 #[test]
 fn damaged_bodies_with_valid_crc_never_panic() {
     let bytes = encode(&full_document());
-    assert_eq!(declared_version(&bytes), 7);
+    assert_eq!(declared_version(&bytes), FORMAT_VERSION);
     let body = bytes.len() - 4;
     for i in 8..body {
         for v in [0x00u8, 0x01, 0x7F, 0x80, 0xFF, bytes[i] ^ 0x10] {
@@ -1727,7 +1729,7 @@ fn real_v6_file_opens_and_saves_back_identically() {
 #[test]
 fn guides_round_trip_in_v7() {
     use crate::domain::{GuideLevel, GuideOrientation};
-    let doc = full_document();
+    let doc = document(7);
     let bytes = encode(&doc);
     assert_eq!(declared_version(&bytes), 7);
     let back = decode(&bytes).unwrap();
@@ -2004,4 +2006,22 @@ fn writer_rejects_nothing_the_reader_accepts_for_guides() {
     let back = decode(&encode(&doc)).unwrap();
     assert_eq!(back, doc);
     assert_eq!(back.images()[0].guides().len(), MAX_GUIDES);
+}
+
+#[test]
+fn real_v7_file_round_trips_without_upgrade() {
+    let bytes = include_bytes!("../../../tests/fixtures/v7-completo.lum");
+    let doc = decode(bytes).unwrap();
+    assert_eq!(doc, document(7));
+    assert_eq!(encode(&doc), bytes);
+}
+
+#[test]
+fn v8_measurements_require_v8() {
+    let payload = [vec![0], points(&[0.0, 0.0, 10.0, 20.0])].concat();
+    let record = measurement_record(9, 33, &payload);
+    assert!(matches!(
+        decode(&one_image_v(7, &record, 1, 2)),
+        Err(LumError::UnsupportedFeature(_))
+    ));
 }

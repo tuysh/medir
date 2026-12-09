@@ -1502,6 +1502,17 @@ fn check_invariants(ed: &Editor, model: &Model, ctx: &str) {
             };
             let finite = match reading {
                 Reading::Length(q) => q.value.is_finite() && q.margin.is_finite(),
+                Reading::Ellipse {
+                    x,
+                    y,
+                    perimeter,
+                    area,
+                } => [x, y, perimeter, area]
+                    .iter()
+                    .all(|q| q.value.is_finite() && q.margin.is_finite()),
+                Reading::Division { total, step, .. } => [total, step]
+                    .iter()
+                    .all(|q| q.value.is_finite() && q.margin.is_finite()),
                 Reading::Angle(e) | Reading::Ratio(e) => {
                     e.value.is_finite() && e.margin.is_finite()
                 }

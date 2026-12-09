@@ -24,7 +24,7 @@ sesiones y para ver de un vistazo qué falta.
 | 4 | Contorno estimado (busto, cintura, cadera) | Hecha | #8 |
 | 5 | Comparativa entre personajes | Hecha | #11 |
 | 6 | Líneas guía y niveles | Hecha | #12 |
-| 7 | Círculo/elipse y división de segmentos | Pendiente | — |
+| 7 | Círculo/elipse y división de segmentos | Hecha | — |
 | 8 | Exportar la ficha | Pendiente | — |
 
 Fuera de esta lista, ya previsto en `AGENTS.md`: corrección de perspectiva
@@ -435,12 +435,13 @@ hombros) y línea de suelo.
 
 ## 7. Círculo/elipse y división de segmentos
 
-- [ ] Núcleo: círculo/elipse (diámetros, perímetro, área) con margen.
-- [ ] Núcleo: división de un segmento en N partes iguales.
-- [ ] `.lum`: registros nuevos y subida de versión, con tests.
-- [ ] Interfaz: herramientas, trazos, tiradores, inspector.
-- [ ] Tests de núcleo y de interfaz.
-- [ ] Verificación, `AGENTS.md`, pull request.
+- [x] Círculo por centro y radio, elipse por el recuadro. Lecturas de
+      diámetros, perímetro y área con propagación de error.
+- [x] División ajustable en 2 a 100 partes, con longitud total y por parte.
+- [x] Registros `.lum` v8, escritura en la versión mínima y fixture v7.
+- [x] Paleta, trazos, tiradores y opciones en el inspector.
+- [x] Pruebas de núcleo, persistencia e interfaz.
+- [x] Instrucciones de `AGENTS.md` actualizadas.
 
 ## 8. Exportar la ficha
 

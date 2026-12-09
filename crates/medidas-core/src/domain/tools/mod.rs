@@ -14,6 +14,8 @@
 
 mod angle;
 mod distance;
+mod division;
+mod ellipse;
 mod girth;
 mod head_ruler;
 mod polyline;
@@ -24,6 +26,8 @@ mod sheet;
 
 pub use angle::Angle;
 pub use distance::Distance;
+pub use division::Division;
+pub use ellipse::Ellipse;
 pub(crate) use girth::GirthEstimates;
 pub use girth::{Girth, GirthZone, GIRTH_MODEL_UNCERTAINTY};
 pub use head_ruler::HeadRuler;
@@ -47,6 +51,9 @@ pub enum ToolKind {
     Height,
     Width,
     Rectangle,
+    Circle,
+    Ellipse,
+    Division,
     HeadRuler,
     Sheet,
     Girth,
@@ -67,7 +74,7 @@ pub enum ToolInput {
 }
 
 impl ToolKind {
-    pub const ALL: [ToolKind; 10] = [
+    pub const ALL: [ToolKind; 13] = [
         ToolKind::Distance,
         ToolKind::Polyline,
         ToolKind::Angle,
@@ -78,6 +85,9 @@ impl ToolKind {
         ToolKind::Sheet,
         ToolKind::Girth,
         ToolKind::Ratio,
+        ToolKind::Circle,
+        ToolKind::Ellipse,
+        ToolKind::Division,
     ];
 
     /// Nombre para mostrar; también base del nombre por defecto de la medida.
@@ -89,6 +99,9 @@ impl ToolKind {
             ToolKind::Height => "Altura",
             ToolKind::Width => "Anchura",
             ToolKind::Rectangle => "Rectángulo",
+            ToolKind::Circle => "Círculo",
+            ToolKind::Ellipse => "Elipse",
+            ToolKind::Division => "División de segmento",
             ToolKind::HeadRuler => "Regla de cabezas",
             ToolKind::Sheet => "Ficha",
             ToolKind::Girth => "Contorno",
@@ -102,6 +115,9 @@ impl ToolKind {
             | ToolKind::Height
             | ToolKind::Width
             | ToolKind::Rectangle
+            | ToolKind::Circle
+            | ToolKind::Ellipse
+            | ToolKind::Division
             | ToolKind::Girth => ToolInput::Points { min: 2, max: 2 },
             ToolKind::Angle | ToolKind::HeadRuler => ToolInput::Points { min: 3, max: 3 },
             ToolKind::Polyline => ToolInput::Points {
@@ -122,6 +138,8 @@ pub enum Shape {
     Angle(Angle),
     Projected(Projected),
     Rectangle(Rectangle),
+    Ellipse(Ellipse),
+    Division(Division),
     HeadRuler(HeadRuler),
     Sheet(Sheet),
     Girth(Girth),
@@ -145,6 +163,16 @@ pub(crate) enum RawReading {
         width: f64,
         height: f64,
         sigma: f64,
+    },
+    Ellipse {
+        x: Estimate,
+        y: Estimate,
+        perimeter: Estimate,
+        area: Estimate,
+    },
+    Division {
+        total: Estimate,
+        parts: u16,
     },
     /// Regla de cabezas: estatura y cabeza en px (margen ± = σ) y cabezas
     /// (adimensional, con la propagación correlacionada de la coronilla).
@@ -191,6 +219,14 @@ impl Shape {
                 let [a, b] = exactly(&points)?;
                 Shape::Rectangle(Rectangle::new(a, b)?)
             }
+            ToolKind::Circle | ToolKind::Ellipse => {
+                let [a, b] = exactly(&points)?;
+                Shape::Ellipse(Ellipse::new(a, b, kind == ToolKind::Circle)?)
+            }
+            ToolKind::Division => {
+                let [a, b] = exactly(&points)?;
+                Shape::Division(Division::new(a, b, 3)?)
+            }
             ToolKind::HeadRuler => {
                 let [crown, chin, ground] = exactly(&points)?;
                 Shape::HeadRuler(HeadRuler::new(crown, chin, ground)?)
@@ -233,6 +269,10 @@ impl Shape {
                 Axis::Horizontal => ToolKind::Width,
             },
             Shape::Rectangle(_) => ToolKind::Rectangle,
+            Shape::Ellipse(e) if e.is_circle() => ToolKind::Circle,
+            Shape::Ellipse(_) => ToolKind::Ellipse,
+            Shape::Division(_) => ToolKind::Division,
+
             Shape::HeadRuler(_) => ToolKind::HeadRuler,
             Shape::Sheet(_) => ToolKind::Sheet,
             Shape::Girth(_) => ToolKind::Girth,
@@ -248,6 +288,9 @@ impl Shape {
             Shape::Angle(t) => t.points(),
             Shape::Projected(t) => t.points(),
             Shape::Rectangle(t) => t.points(),
+            Shape::Ellipse(t) => t.points(),
+            Shape::Division(t) => t.points(),
+
             Shape::HeadRuler(t) => t.points(),
             Shape::Sheet(t) => t.points(),
             Shape::Girth(t) => t.points(),
@@ -263,6 +306,9 @@ impl Shape {
             Shape::Angle(t) => t.set_point(index, p),
             Shape::Projected(t) => t.set_point(index, p),
             Shape::Rectangle(t) => t.set_point(index, p),
+            Shape::Ellipse(t) => t.set_point(index, p),
+            Shape::Division(t) => t.set_point(index, p),
+
             Shape::HeadRuler(t) => t.set_point(index, p),
             Shape::Sheet(t) => t.set_point(index, p),
             Shape::Girth(t) => t.set_point(index, p),
@@ -292,6 +338,7 @@ impl Shape {
         }
         match self.raw_geometry(marking_error_px) {
             Some(Ok(RawReading::Length { px, sigma })) => Some((px, sigma)),
+            Some(Ok(RawReading::Division { total, .. })) => Some((total.value, total.margin)),
             _ => None,
         }
     }
@@ -321,6 +368,9 @@ impl Shape {
             Shape::Angle(t) => t.raw(e),
             Shape::Projected(t) => Ok(t.raw(e)),
             Shape::Rectangle(t) => Ok(t.raw(e)),
+            Shape::Ellipse(t) => Ok(t.raw(e)),
+            Shape::Division(t) => Ok(t.raw(e)),
+
             Shape::HeadRuler(t) => t.raw(e),
             Shape::Sheet(t) => t.raw(e),
             Shape::Girth(_) | Shape::Ratio(_) => return None,

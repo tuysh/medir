@@ -245,6 +245,21 @@ fn draw(cr: &cairo::Context, tool: Tool, w: f64, h: f64, c: &gdk::RGBA) {
             dot(3.5, 5.0);
             dot(16.5, 15.0);
         }
+        Tool::Measure(kind @ (ToolKind::Circle | ToolKind::Ellipse)) => {
+            let _ = cr.save();
+            cr.translate(10.0, 10.0);
+            cr.scale(1.0, if kind == ToolKind::Circle { 1.0 } else { 0.7 });
+            cr.new_sub_path();
+            cr.arc(0.0, 0.0, 7.0, 0.0, 2.0 * PI);
+            let _ = cr.restore();
+            let _ = cr.stroke();
+        }
+        Tool::Measure(ToolKind::Division) => {
+            line(&[(3.0, 10.0), (17.0, 10.0)]);
+            for x in [3.0, 7.7, 12.3, 17.0] {
+                line(&[(x, 7.0), (x, 13.0)]);
+            }
+        }
         Tool::Measure(ToolKind::HeadRuler) => {
             // Cabeza arriba y eje con marcas, una por cabeza.
             cr.new_sub_path();

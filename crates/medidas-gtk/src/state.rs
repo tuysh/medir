@@ -23,7 +23,7 @@ pub enum Tool {
 
 impl Tool {
     /// Orden de la paleta.
-    pub const ALL: [Tool; 13] = [
+    pub const ALL: [Tool; 16] = [
         Tool::Select,
         Tool::Calibrate,
         Tool::Measure(ToolKind::Distance),
@@ -32,6 +32,9 @@ impl Tool {
         Tool::Measure(ToolKind::Height),
         Tool::Measure(ToolKind::Width),
         Tool::Measure(ToolKind::Rectangle),
+        Tool::Measure(ToolKind::Circle),
+        Tool::Measure(ToolKind::Ellipse),
+        Tool::Measure(ToolKind::Division),
         Tool::Measure(ToolKind::HeadRuler),
         Tool::Measure(ToolKind::Sheet),
         Tool::Measure(ToolKind::Girth),
@@ -54,6 +57,9 @@ impl Tool {
             Tool::Select => 'v',
             Tool::Calibrate => 'c',
             Tool::Guide => 'g',
+            Tool::Measure(ToolKind::Circle) => 'i',
+            Tool::Measure(ToolKind::Ellipse) => 'e',
+            Tool::Measure(ToolKind::Division) => 'j',
             Tool::Measure(ToolKind::Distance) => 'd',
             Tool::Measure(ToolKind::Polyline) => 'p',
             Tool::Measure(ToolKind::Angle) => 'a',
