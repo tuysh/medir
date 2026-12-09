@@ -60,6 +60,8 @@ pub fn outline(shape: &Shape) -> Vec<Stroke> {
             }]
         }
         Shape::HeadRuler(r) => head_ruler_outline(r),
+        // TODO(ficha, UI): trazo provisional, solo el eje coronilla→suelo.
+        Shape::Sheet(s) => vec![Stroke::main(vec![s.crown(), s.ground()])],
         Shape::Ratio(_) => Vec::new(),
         // `Shape` no es `non_exhaustive`, pero un trazo vacío es lo seguro
         // si algún día se añade una variante sin puntos.
@@ -117,6 +119,8 @@ pub fn label_anchor(shape: &Shape) -> Option<Point> {
         Shape::Polyline(p) => Some(path_midpoint(p.points())),
         Shape::Angle(a) => Some(a.points()[1]),
         Shape::HeadRuler(r) => Some(mid(r.crown(), r.ground())),
+        // TODO(ficha, UI): etiqueta provisional en el centro del eje.
+        Shape::Sheet(s) => Some(mid(s.crown(), s.ground())),
         Shape::Rectangle(r) => {
             let [a, b] = [r.points()[0], r.points()[1]];
             Some(Point::new((a.x + b.x) / 2.0, a.y.min(b.y)))

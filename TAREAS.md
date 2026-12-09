@@ -116,17 +116,17 @@ sus proporciones.
 
 **Núcleo (`medidas-core`)**
 
-- [ ] `Landmark` (nombre para mostrar, orden de la guía, cuáles son
+- [x] `Landmark` (nombre para mostrar, orden de la guía, cuáles son
       obligatorios) y `Sheet` con puntos opcionales; `points`/`set_point`.
-- [ ] Medidas derivadas con margen: estatura, cabeza, cabezas, ancho de
+- [x] Medidas derivadas con margen: estatura, cabeza, cabezas, ancho de
       hombros, altura de hombros, torso, brazo, pierna, muslo y pantorrilla.
-- [ ] Proporciones: pierna/estatura, brazo/estatura, hombros en cabezas.
-- [ ] `ToolInput` para herramientas guiadas y constructor de la ficha.
-- [ ] `RawReading`/`Reading` de la ficha y su texto resumido
+- [x] Proporciones: pierna/estatura, brazo/estatura, hombros en cabezas.
+- [x] `ToolInput` para herramientas guiadas y constructor de la ficha.
+- [x] `RawReading`/`Reading` de la ficha y su texto resumido
       (`172 cm ± 3 · 7,2 cabezas ± 0,2`).
-- [ ] `.lum` versión 3: registro de la ficha (máscara de puntos + puntos);
+- [x] `.lum` versión 3: registro de la ficha (máscara de puntos + puntos);
       v1 y v2 se siguen abriendo; sin ficha se escribe la versión mínima.
-- [ ] Tests: geometría, puntos saltados, errores, deshacer/rehacer por
+- [x] Tests: geometría, puntos saltados, errores, deshacer/rehacer por
       `Editor`, ida y vuelta `.lum`, registros dañados.
 
 **Interfaz (`medidas-gtk`)**

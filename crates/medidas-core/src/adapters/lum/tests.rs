@@ -14,12 +14,14 @@ fn p(x: f64, y: f64) -> Point {
 
 /// Documento que usa todas las variantes que el formato debe conservar.
 fn full_document() -> Document {
-    document(true)
+    document(FORMAT_VERSION)
 }
 
-/// Documento con todas las variantes; sin regla de cabezas si
-/// `head_ruler` es falso (lo que cabía en la versión 1).
-fn document(head_ruler: bool) -> Document {
+/// Documento con todas las variantes que caben en la versión `version` del
+/// formato: v1 sin regla de cabezas ni ficha, v2 con regla y sin ficha, v3
+/// con las dos. Con 1 y 2 reproduce exactamente lo que escribía la app
+/// publicada de cada versión (ver los archivos de `tests/fixtures`).
+fn document(version: u16) -> Document {
     let mut ed = Editor::new();
     ed.set_marking_error(2.25).unwrap();
     let a = ed
@@ -69,7 +71,12 @@ fn document(head_ruler: bool) -> Document {
     for kind in ToolKind::ALL {
         let pts = match kind {
             ToolKind::Ratio => continue,
-            ToolKind::HeadRuler if !head_ruler => continue,
+            ToolKind::HeadRuler if version < 2 => continue,
+            ToolKind::Sheet if version < 3 => continue,
+            ToolKind::Sheet => {
+                ids.push(ed.add_measurement(a, sample_sheet()).unwrap());
+                continue;
+            }
             ToolKind::Angle => vec![p(10.0, 0.0), p(0.0, 0.0), p(0.0, 10.0)],
             ToolKind::HeadRuler => vec![p(3.0, 1.0), p(4.5, 30.25), p(2.0, 240.0)],
             ToolKind::Polyline => vec![p(0.0, 0.0), p(1.0, 1.0), p(2.0, 0.5), p(-3.0, 7.0)],
@@ -86,6 +93,22 @@ fn document(head_ruler: bool) -> Document {
     ed.transfer_scale(a, ids[0], b, vec![p(0.0, 0.0), p(10.0, 10.0)])
         .unwrap();
     ed.document().clone()
+}
+
+/// Ficha con algunos opcionales saltados (máscara no trivial) y
+/// coordenadas fraccionarias.
+fn sample_sheet() -> Shape {
+    use crate::domain::Landmark::*;
+    Shape::sheet(&[
+        (Crown, p(50.5, 3.25)),
+        (Ground, p(52.0, 803.75)),
+        (Chin, p(50.0, 104.5)),
+        (ShoulderB, p(91.125, 150.0)),
+        (Wrist, p(95.0, 421.0)),
+        (Crotch, p(51.0, 402.5)),
+        (Knee, p(60.0, 601.0)),
+    ])
+    .unwrap()
 }
 
 fn encode(doc: &Document) -> Vec<u8> {
@@ -320,13 +343,15 @@ fn declared_version(bytes: &[u8]) -> u16 {
 }
 
 /// Se escribe la menor versión que representa el documento: v1 sin reglas
-/// de cabezas (lo abren las versiones anteriores de la app), v2 con alguna.
+/// de cabezas ni fichas (lo abren las versiones anteriores de la app), v2
+/// con alguna regla, v3 con alguna ficha.
 #[test]
 fn writes_the_minimum_version() {
-    assert_eq!(FORMAT_VERSION, 2);
+    assert_eq!(FORMAT_VERSION, 3);
     assert_eq!(declared_version(&encode(&Document::new())), 1);
-    assert_eq!(declared_version(&encode(&document(false))), 1);
-    assert_eq!(declared_version(&encode(&full_document())), 2);
+    assert_eq!(declared_version(&encode(&document(1))), 1);
+    assert_eq!(declared_version(&encode(&document(2))), 2);
+    assert_eq!(declared_version(&encode(&full_document())), 3);
     // Borrar la única regla vuelve a v1.
     let mut ed = Editor::new();
     let img = ed.add_image("a", vec![1], 10, 10).unwrap();
@@ -335,8 +360,16 @@ fn writes_the_minimum_version() {
         .add_measurement(img, Shape::from_points(ToolKind::HeadRuler, pts).unwrap())
         .unwrap();
     assert_eq!(declared_version(&encode(ed.document())), 2);
+    // Una ficha sube a v3; borrarla vuelve a v2, y quitar la regla a v1.
+    let sheet = ed.add_measurement(img, sample_sheet()).unwrap();
+    assert_eq!(declared_version(&encode(ed.document())), 3);
+    ed.remove_measurement(img, sheet).unwrap();
+    assert_eq!(declared_version(&encode(ed.document())), 2);
     ed.remove_measurement(img, id).unwrap();
     assert_eq!(declared_version(&encode(ed.document())), 1);
+    // Solo una ficha, sin regla: v3.
+    ed.add_measurement(img, sample_sheet()).unwrap();
+    assert_eq!(declared_version(&encode(ed.document())), 3);
 }
 
 #[test]
@@ -419,7 +452,7 @@ fn real_v1_file_opens_and_saves_back_identically() {
 
     // Es el mismo documento que se construye hoy sin la regla de cabezas, y
     // al volver a guardarlo sale idéntico byte a byte (sigue siendo v1).
-    assert_eq!(doc, document(false));
+    assert_eq!(doc, document(1));
     assert_eq!(encode(&doc), V1_FIXTURE);
 }
 
@@ -450,12 +483,174 @@ fn malformed_head_ruler_records_are_typed_errors() {
     // Regla degenerada (mentón bajo el suelo): se abre, como al arrastrar.
     let degenerate = measurement_record(6, 48, &points(&[0.0, 0.0, 0.0, 300.0, 0.0, 200.0]));
     assert!(decode(&one_image_v(2, &degenerate, 1, 2)).is_ok());
-    // Registro desconocido también en v2.
+    // El registro de la ficha (7) aún no existe en v2.
     let unknown = measurement_record(7, 48, &good);
     assert!(matches!(
         decode(&one_image_v(2, &unknown, 1, 2)),
         Err(LumError::UnsupportedFeature(_))
     ));
+}
+
+/// Archivo v2 auténtico, escrito por la versión publicada (commit f89697e)
+/// con `encode(&full_document())` de entonces: lo de v1 más una regla de
+/// cabezas.
+const V2_FIXTURE: &[u8] = include_bytes!("../../../tests/fixtures/v2-completo.lum");
+
+#[test]
+fn real_v2_file_opens_and_saves_back_identically() {
+    assert_eq!(declared_version(V2_FIXTURE), 2);
+    let doc = decode(V2_FIXTURE).unwrap();
+    let [a, b] = doc.images() else {
+        panic!("se esperaban dos imágenes");
+    };
+    assert_eq!((a.name(), a.width(), a.height()), ("Heroína", 1920, 1080));
+    assert_eq!(a.references().len(), 3);
+    assert_eq!(a.custom_units().len(), 1);
+    let kinds: Vec<ToolKind> = a.measurements().iter().map(|m| m.shape().kind()).collect();
+    assert_eq!(
+        kinds,
+        [
+            ToolKind::Distance,
+            ToolKind::Polyline,
+            ToolKind::Angle,
+            ToolKind::Height,
+            ToolKind::Width,
+            ToolKind::Rectangle,
+            ToolKind::HeadRuler,
+            ToolKind::Ratio,
+        ]
+    );
+    let ruler = &a.measurements()[6];
+    assert_eq!(ruler.name(), "Regla de cabezas 1");
+    assert_eq!(
+        ruler.shape().points(),
+        &[p(3.0, 1.0), p(4.5, 30.25), p(2.0, 240.0)]
+    );
+    assert_eq!(
+        (b.name(), b.display_unit()),
+        ("Espada", Unit::Length(LengthUnit::Inch))
+    );
+
+    // Es el mismo documento que se construye hoy sin ficha, y al volver a
+    // guardarlo sale idéntico byte a byte (sigue siendo v2).
+    assert_eq!(doc, document(2));
+    assert_eq!(encode(&doc), V2_FIXTURE);
+}
+
+#[test]
+fn sheet_round_trips_in_v3() {
+    let doc = full_document();
+    let bytes = encode(&doc);
+    assert_eq!(declared_version(&bytes), 3);
+    let back = decode(&bytes).unwrap();
+    assert_eq!(back, doc);
+    let img = &back.images()[0];
+    let m = img
+        .measurements()
+        .iter()
+        .find(|m| m.shape().kind() == ToolKind::Sheet)
+        .unwrap();
+    assert_eq!(m.shape(), &sample_sheet());
+    assert_eq!(
+        back.evaluate(img.id(), m.id()),
+        doc.evaluate(img.id(), m.id())
+    );
+
+    // Registro hecho a mano: solo coronilla y suelo.
+    let mut payload = 0b11u16.to_le_bytes().to_vec();
+    payload.extend(points(&[0.0, 0.0, 0.0, 200.0]));
+    let rec = measurement_record(7, 34, &payload);
+    let doc = decode(&one_image_v(3, &rec, 1, 2)).unwrap();
+    let shape = doc.image(ImageId::from_raw(1)).unwrap().measurements()[0].shape();
+    assert_eq!(shape.kind(), ToolKind::Sheet);
+    assert_eq!(shape.points(), &[p(0.0, 0.0), p(0.0, 200.0)]);
+}
+
+/// Registro de ficha: máscara + carga, con longitud declarada `len`.
+fn sheet_record(mask: u16, coords: &[f64], len: u32) -> Vec<u8> {
+    let mut payload = mask.to_le_bytes().to_vec();
+    payload.extend(points(coords));
+    measurement_record(7, len, &payload)
+}
+
+#[test]
+fn malformed_sheet_records_are_typed_errors() {
+    use crate::domain::Landmark;
+    let v3 = |rec: &[u8]| decode(&one_image_v(3, rec, 1, 2));
+    // Coronilla, suelo y rodilla: válido.
+    let mask = 0b10_0000_0011;
+    let coords = [0.0, 0.0, 0.0, 200.0, 0.0, 150.0];
+    let shape_of = |doc: Document| doc.images()[0].measurements()[0].shape().clone();
+    let shape = shape_of(v3(&sheet_record(mask, &coords, 50)).unwrap());
+    let Shape::Sheet(sheet) = &shape else {
+        panic!("se esperaba una ficha");
+    };
+    assert_eq!(sheet.point(Landmark::Knee), Some(p(0.0, 150.0)));
+
+    // Bit desconocido.
+    let unknown = sheet_record(mask | 1 << 10, &coords, 50);
+    assert!(matches!(v3(&unknown), Err(LumError::UnsupportedFeature(_))));
+    let unknown = sheet_record(0x8003, &[0.0, 0.0, 0.0, 200.0, 0.0, 1.0], 50);
+    assert!(matches!(v3(&unknown), Err(LumError::UnsupportedFeature(_))));
+    // Falta un obligatorio.
+    let no_ground = sheet_record(0b10_0000_0001, &[0.0, 0.0, 0.0, 150.0], 34);
+    assert!(matches!(
+        v3(&no_ground),
+        Err(LumError::Invalid(DomainError::MissingLandmark(
+            Landmark::Ground
+        )))
+    ));
+    let none = sheet_record(0, &[], 2);
+    assert!(matches!(
+        v3(&none),
+        Err(LumError::Invalid(DomainError::MissingLandmark(
+            Landmark::Crown
+        )))
+    ));
+    // Longitud incoherente con la máscara: más corta, más larga, o la carga
+    // de otra máscara.
+    assert!(matches!(
+        v3(&sheet_record(mask, &coords, 34)),
+        Err(LumError::Corrupt(_))
+    ));
+    assert!(matches!(
+        v3(&sheet_record(
+            mask,
+            &[&coords[..], &[0.0, 0.0]].concat(),
+            66
+        )),
+        Err(LumError::Corrupt(_))
+    ));
+    assert!(matches!(
+        v3(&sheet_record(0b11, &coords, 50)),
+        Err(LumError::Corrupt(_))
+    ));
+    // Registro más corto que la propia máscara.
+    assert!(v3(&measurement_record(7, 1, &[3])).is_err());
+    // Carga truncada al final del archivo.
+    assert!(v3(&sheet_record(mask, &coords[..4], 50)).is_err());
+    // Punto no finito.
+    let nan = sheet_record(mask, &[0.0, 0.0, 0.0, f64::NAN, 0.0, 150.0], 50);
+    assert!(matches!(
+        v3(&nan),
+        Err(LumError::Invalid(DomainError::InvalidPoint))
+    ));
+    // Ficha degenerada (coronilla = suelo): se abre, como al arrastrar.
+    assert!(v3(&sheet_record(0b11, &[5.0, 5.0, 5.0, 5.0], 34)).is_ok());
+    // Tipo de registro desconocido también en v3.
+    let unknown = measurement_record(8, 34, &[0; 34]);
+    assert!(matches!(v3(&unknown), Err(LumError::UnsupportedFeature(_))));
+}
+
+#[test]
+fn v2_file_with_sheet_record_is_rejected() {
+    let rec = sheet_record(0b11, &[0.0, 0.0, 0.0, 200.0], 34);
+    for version in [1, 2] {
+        assert!(matches!(
+            decode(&one_image_v(version, &rec, 1, 2)),
+            Err(LumError::UnsupportedFeature(_))
+        ));
+    }
 }
 
 #[test]

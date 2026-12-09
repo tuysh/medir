@@ -19,6 +19,7 @@ mod polyline;
 mod projected;
 mod ratio;
 mod rectangle;
+mod sheet;
 
 pub use angle::Angle;
 pub use distance::Distance;
@@ -27,6 +28,8 @@ pub use polyline::Polyline;
 pub use projected::{Axis, Projected};
 pub use ratio::Ratio;
 pub use rectangle::Rectangle;
+pub(crate) use sheet::SheetEstimates;
+pub use sheet::{Landmark, Sheet};
 
 use super::calibration::{path_sigma, MAX_PATH_POINTS};
 use super::{Document, DomainError, Estimate, MeasurementId, Point};
@@ -42,6 +45,7 @@ pub enum ToolKind {
     Width,
     Rectangle,
     HeadRuler,
+    Sheet,
     Ratio,
 }
 
@@ -52,10 +56,14 @@ pub enum ToolInput {
     Points { min: usize, max: usize },
     /// Elegir dos medidas existentes (numerador y denominador).
     TwoMeasurements,
+    /// Herramienta guiada: los puntos con nombre de [`Landmark::ALL`], en
+    /// ese orden; los opcionales se pueden saltar. Se crea con
+    /// [`Shape::sheet`].
+    Landmarks,
 }
 
 impl ToolKind {
-    pub const ALL: [ToolKind; 8] = [
+    pub const ALL: [ToolKind; 9] = [
         ToolKind::Distance,
         ToolKind::Polyline,
         ToolKind::Angle,
@@ -63,6 +71,7 @@ impl ToolKind {
         ToolKind::Width,
         ToolKind::Rectangle,
         ToolKind::HeadRuler,
+        ToolKind::Sheet,
         ToolKind::Ratio,
     ];
 
@@ -76,6 +85,7 @@ impl ToolKind {
             ToolKind::Width => "Anchura",
             ToolKind::Rectangle => "Rectángulo",
             ToolKind::HeadRuler => "Regla de cabezas",
+            ToolKind::Sheet => "Ficha",
             ToolKind::Ratio => "Proporción",
         }
     }
@@ -90,6 +100,7 @@ impl ToolKind {
                 min: 2,
                 max: MAX_PATH_POINTS,
             },
+            ToolKind::Sheet => ToolInput::Landmarks,
             ToolKind::Ratio => ToolInput::TwoMeasurements,
         }
     }
@@ -104,11 +115,16 @@ pub enum Shape {
     Projected(Projected),
     Rectangle(Rectangle),
     HeadRuler(HeadRuler),
+    Sheet(Sheet),
     Ratio(Ratio),
 }
 
 /// Resultado en píxeles, antes de convertir a la unidad de visualización.
 /// Los `sigma` son la desviación estimada (px) por el error de marcado.
+///
+/// La variante de la ficha es mucho mayor que las demás; como en
+/// [`super::Reading`], se prefiere eso a una asignación por evaluación.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum RawReading {
     Length {
@@ -128,12 +144,16 @@ pub(crate) enum RawReading {
         head: Estimate,
         heads: Estimate,
     },
+    /// Ficha: longitudes en px (margen ± = σ) y proporciones.
+    Sheet(SheetEstimates),
     Ratio(Estimate),
 }
 
 impl Shape {
     /// Construye la forma de una herramienta a partir de los clics del
-    /// usuario, en orden. Para [`ToolKind::Ratio`] usa [`Shape::ratio`].
+    /// usuario, en orden. Para [`ToolKind::Ratio`] usa [`Shape::ratio`] y
+    /// para [`ToolKind::Sheet`], [`Shape::sheet`] (ambas dan
+    /// [`DomainError::NotPointBased`] aquí).
     pub fn from_points(kind: ToolKind, points: Vec<Point>) -> Result<Shape, DomainError> {
         Ok(match kind {
             ToolKind::Distance => {
@@ -162,13 +182,18 @@ impl Shape {
                 let [crown, chin, ground] = exactly(&points)?;
                 Shape::HeadRuler(HeadRuler::new(crown, chin, ground)?)
             }
-            ToolKind::Ratio => return Err(DomainError::NotPointBased),
+            ToolKind::Sheet | ToolKind::Ratio => return Err(DomainError::NotPointBased),
         })
     }
 
     /// Proporción `numerator / denominator` entre dos medidas existentes.
     pub fn ratio(numerator: MeasurementId, denominator: MeasurementId) -> Shape {
         Shape::Ratio(Ratio::new(numerator, denominator))
+    }
+
+    /// Ficha del personaje con los puntos dados (ver [`Sheet::new`]).
+    pub fn sheet(points: &[(Landmark, Point)]) -> Result<Shape, DomainError> {
+        Sheet::new(points).map(Shape::Sheet)
     }
 
     pub fn kind(&self) -> ToolKind {
@@ -182,6 +207,7 @@ impl Shape {
             },
             Shape::Rectangle(_) => ToolKind::Rectangle,
             Shape::HeadRuler(_) => ToolKind::HeadRuler,
+            Shape::Sheet(_) => ToolKind::Sheet,
             Shape::Ratio(_) => ToolKind::Ratio,
         }
     }
@@ -195,6 +221,7 @@ impl Shape {
             Shape::Projected(t) => t.points(),
             Shape::Rectangle(t) => t.points(),
             Shape::HeadRuler(t) => t.points(),
+            Shape::Sheet(t) => t.points(),
             Shape::Ratio(_) => &[],
         }
     }
@@ -208,19 +235,36 @@ impl Shape {
             Shape::Projected(t) => t.set_point(index, p),
             Shape::Rectangle(t) => t.set_point(index, p),
             Shape::HeadRuler(t) => t.set_point(index, p),
+            Shape::Sheet(t) => t.set_point(index, p),
             Shape::Ratio(_) => Err(DomainError::PointIndexOutOfRange { index, len: 0 }),
         }
     }
 
     /// Longitud en píxeles y su desviación, si la forma es una longitud.
-    /// La regla de cabezas cuenta como longitud por su estatura, que está
-    /// definida aunque el mentón esté mal colocado.
+    /// La regla de cabezas y la ficha cuentan como longitud por su
+    /// estatura, que está definida aunque el resto esté mal colocado.
     pub(crate) fn length_px(&self, marking_error_px: f64) -> Option<(f64, f64)> {
-        if let Shape::HeadRuler(t) = self {
-            return Some((t.stature_px(), path_sigma(marking_error_px, 2)));
+        match self {
+            Shape::HeadRuler(t) => return Some((t.stature_px(), path_sigma(marking_error_px, 2))),
+            Shape::Sheet(t) => return Some((t.stature_px(), path_sigma(marking_error_px, 2))),
+            _ => {}
         }
         match self.raw_geometry(marking_error_px) {
             Some(Ok(RawReading::Length { px, sigma })) => Some((px, sigma)),
+            _ => None,
+        }
+    }
+
+    /// `[estatura, cabeza, cabezas]` de las formas que pueden hacer de
+    /// «cabeza» (regla de cabezas y ficha); `None` para las demás. Error si
+    /// la cabeza no se puede calcular.
+    pub(crate) fn head_estimates(
+        &self,
+        marking_error_px: f64,
+    ) -> Option<Result<[Estimate; 3], DomainError>> {
+        match self {
+            Shape::HeadRuler(t) => Some(t.estimates(marking_error_px)),
+            Shape::Sheet(t) => Some(t.head_estimates(marking_error_px)),
             _ => None,
         }
     }
@@ -236,6 +280,7 @@ impl Shape {
             Shape::Projected(t) => Ok(t.raw(e)),
             Shape::Rectangle(t) => Ok(t.raw(e)),
             Shape::HeadRuler(t) => t.raw(e),
+            Shape::Sheet(t) => t.raw(e),
             Shape::Ratio(_) => return None,
         })
     }

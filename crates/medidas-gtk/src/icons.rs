@@ -236,6 +236,14 @@ fn draw(cr: &cairo::Context, tool: Tool, w: f64, h: f64, c: &gdk::RGBA) {
                 line(&[(7.0, y), (13.0, y)]);
             }
         }
+        Tool::Measure(ToolKind::Sheet) => {
+            // TODO(ficha, UI): icono provisional (hoja con renglones).
+            cr.rectangle(4.5, 2.5, 11.0, 15.0);
+            let _ = cr.stroke();
+            for y in [6.5, 10.0, 13.5] {
+                line(&[(7.0, y), (13.0, y)]);
+            }
+        }
         Tool::Measure(ToolKind::Ratio) => {
             dot(10.0, 4.5);
             line(&[(3.5, 10.0), (16.5, 10.0)]);

@@ -19,7 +19,7 @@ pub enum Tool {
 
 impl Tool {
     /// Orden de la paleta.
-    pub const ALL: [Tool; 10] = [
+    pub const ALL: [Tool; 11] = [
         Tool::Select,
         Tool::Calibrate,
         Tool::Measure(ToolKind::Distance),
@@ -29,6 +29,8 @@ impl Tool {
         Tool::Measure(ToolKind::Width),
         Tool::Measure(ToolKind::Rectangle),
         Tool::Measure(ToolKind::HeadRuler),
+        // TODO(ficha, UI): modo guiado. De momento no coloca puntos.
+        Tool::Measure(ToolKind::Sheet),
         Tool::Measure(ToolKind::Ratio),
     ];
 
@@ -52,6 +54,7 @@ impl Tool {
             Tool::Measure(ToolKind::Width) => 'w',
             Tool::Measure(ToolKind::Rectangle) => 'r',
             Tool::Measure(ToolKind::HeadRuler) => 'k',
+            Tool::Measure(ToolKind::Sheet) => 'f',
             Tool::Measure(ToolKind::Ratio) => 'o',
         }
     }
@@ -68,7 +71,9 @@ impl Tool {
             Tool::Calibrate => Some((2, usize::MAX)),
             Tool::Measure(k) => match k.input() {
                 ToolInput::Points { min, max } => Some((min, max)),
-                ToolInput::TwoMeasurements => None,
+                // TODO(ficha, UI): la ficha no coloca puntos por la vía
+                // genérica (`place_point` sale sin hacer nada con `None`).
+                ToolInput::TwoMeasurements | ToolInput::Landmarks => None,
             },
         }
     }

@@ -578,6 +578,8 @@ fn hint_for(st: &State) -> String {
                 "Proporción: elige la segunda medida".to_owned()
             }
         }
+        // TODO(ficha, UI): el modo guiado nombrará el punto que toca.
+        Tool::Measure(ToolKind::Sheet) => "Ficha: todavía no disponible".to_owned(),
         Tool::Measure(ToolKind::HeadRuler) => match st.pending.len() {
             0 => "Regla de cabezas: marca la coronilla".to_owned(),
             1 => "Regla de cabezas: marca el mentón".to_owned(),

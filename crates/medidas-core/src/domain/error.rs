@@ -1,6 +1,6 @@
 use std::fmt;
 
-use super::{ImageId, MeasurementId, ReferenceId, UnitId};
+use super::{ImageId, Landmark, MeasurementId, ReferenceId, UnitId};
 
 /// Errores del dominio. Ningún dato de entrada provoca un pánico: todo valor
 /// inválido termina en una de estas variantes.
@@ -38,7 +38,8 @@ pub enum DomainError {
         index: usize,
         len: usize,
     },
-    /// La herramienta no se define con puntos (p. ej. proporción).
+    /// La herramienta no se crea con una lista de clics sueltos (proporción,
+    /// que se define con dos medidas, y ficha, con puntos con nombre).
     NotPointBased,
     /// La medida no es una longitud (se esperaba distancia, polilínea,
     /// altura/anchura o regla de cabezas).
@@ -48,6 +49,15 @@ pub enum DomainError {
     /// Regla de cabezas cuyo eje coronilla→suelo mide cero o cuyo mentón no
     /// cae entre la coronilla y el suelo.
     DegenerateHeadRuler,
+    /// Ficha del personaje cuyo eje coronilla→suelo mide cero.
+    DegenerateSheet,
+    /// Falta un punto de la ficha: obligatorio al crearla, o el que
+    /// necesita el valor pedido (p. ej. el mentón para usarla como cabeza).
+    MissingLandmark(Landmark),
+    /// El mismo punto de la ficha se dio dos veces.
+    DuplicateLandmark(Landmark),
+    /// Un punto de la ficha no cae entre la coronilla y el suelo.
+    MisplacedLandmark(Landmark),
     /// División por una medida de valor cero.
     DivisionByZero,
     /// Proporción entre magnitudes distintas (longitud frente a área...).
@@ -107,12 +117,18 @@ impl fmt::Display for DomainError {
             PointIndexOutOfRange { index, len } => {
                 write!(f, "el punto {index} no existe (hay {len})")
             }
-            NotPointBased => f.write_str("esta herramienta no se define con puntos"),
+            NotPointBased => f.write_str("esta herramienta no se crea con una lista de puntos"),
             NotALength => f.write_str("la medida no es una longitud"),
             DegenerateAngle => f.write_str("el ángulo tiene un lado de longitud cero"),
             DegenerateHeadRuler => f.write_str(
                 "regla de cabezas no válida: el mentón debe quedar entre la coronilla y el suelo",
             ),
+            DegenerateSheet => f.write_str("ficha no válida: la coronilla y el suelo coinciden"),
+            MissingLandmark(l) => write!(f, "falta marcar {}", l.name()),
+            DuplicateLandmark(l) => write!(f, "se ha marcado dos veces {}", l.name()),
+            MisplacedLandmark(l) => {
+                write!(f, "{} no está entre la coronilla y el suelo", l.name())
+            }
             DivisionByZero => f.write_str("la medida del denominador vale cero"),
             DimensionMismatch => f.write_str("no se pueden comparar magnitudes distintas"),
             IncomparableScales => {
