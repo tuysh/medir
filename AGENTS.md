@@ -1,0 +1,6 @@
+# Medidas Lun: guía de trabajo
+
+- Antes de editar, lee [CLAUDE.md](CLAUDE.md) para conocer la arquitectura, las particularidades de GTK y los comandos del proyecto, y [TAREAS.md](TAREAS.md) para consultar el plan. Comprueba la rama, los cambios locales y los PR relacionados antes de retomar una tarea. Usa las reglas del proyecto sin depender de los nombres de agentes o modelos de Claude.
+- Mantén `medidas-core` libre de GTK y conserva el bajo consumo de RAM, la compatibilidad con Linux y Windows y la lectura de archivos `.lum` de versiones anteriores.
+- En el Fedora local, usa `./cargo-box` desde la raíz con el entorno Distrobox `rust`. Ejecuta un solo proceso de Cargo o script de pruebas a la vez; no aumentes el límite de cuatro trabajos de compilación ni hagas pruebas de carga locales. Deja las suites pesadas a GitHub Actions. En Codex alojado, usa el entorno guardado del repositorio y verifica las versiones de Rust y GTK antes de compilar.
+- Mantén una función por PR. Durante el desarrollo, ejecuta las pruebas específicas del cambio. Antes de dar una función por terminada, sigue las comprobaciones y la revisión de [TAREAS.md](TAREAS.md). Marca cada casilla en el mismo commit que cumple la tarea. Indica qué comprobaste, en qué entorno y qué quedó pendiente; una prueba con Xvfb no sustituye una comprobación nativa en Wayland o Windows.
