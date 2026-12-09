@@ -402,17 +402,17 @@ hombros) y línea de suelo.
 
 **Núcleo (`medidas-core`)**
 
-- [ ] `Guide` (id, nombre, orientación, posición) por imagen y suelo opcional
+- [x] `Guide` (id, nombre, orientación, posición) por imagen y suelo opcional
       de la imagen (solo una guía horizontal).
-- [ ] `Editor`: crear, mover (un gesto = un paso de deshacer), renombrar,
+- [x] `Editor`: crear, mover (un gesto = un paso de deshacer), renombrar,
       borrar y elegir o quitar el suelo.
-- [ ] Nivel de una guía sobre el suelo, con margen; posición cuando no hay
+- [x] Nivel de una guía sobre el suelo, con margen; posición cuando no hay
       suelo o la guía es vertical.
-- [ ] Ajuste de un punto a las guías de su imagen (función pura con
+- [x] Ajuste de un punto a las guías de su imagen (función pura con
       tolerancia en píxeles de imagen).
-- [ ] `.lum` versión 7: registro de guías; versiones anteriores intactas;
+- [x] `.lum` versión 7: registro de guías; versiones anteriores intactas;
       fixture v6 real.
-- [ ] Tests: validación, `Editor` (deshacer y rehacer, borrar el suelo),
+- [x] Tests: validación, `Editor` (deshacer y rehacer, borrar el suelo),
       niveles y márgenes, ajuste, ida y vuelta `.lum`, registros dañados.
 
 **Interfaz (`medidas-gtk`)**

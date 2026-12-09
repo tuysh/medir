@@ -7,8 +7,8 @@
 //! y una imagen borrada viaja con sus bytes compartidos (`Arc`), sin copiar.
 
 use crate::domain::{
-    CustomUnit, Document, DomainError, ImageId, Measurement, MeasurementId, Reference,
-    ReferenceImage, Shape, Unit, UnitId,
+    CustomUnit, Document, DomainError, Guide, GuideId, ImageId, Measurement, MeasurementId,
+    Reference, ReferenceImage, Shape, Unit, UnitId, MAX_GUIDES,
 };
 
 #[derive(Debug, Clone)]
@@ -75,6 +75,35 @@ pub(crate) enum Change {
     MoveInLineup {
         id: MeasurementId,
         index: usize,
+    },
+    /// Guía en `index` (recortado al final); con `ground`, pasa a ser el
+    /// suelo de la imagen (la imagen no debe tenerlo: devolver una guía
+    /// borrada que lo era).
+    InsertGuide {
+        image: ImageId,
+        index: usize,
+        guide: Guide,
+        ground: bool,
+    },
+    /// Quita una guía; si era el suelo, la imagen se queda sin suelo y el
+    /// inverso lo devuelve.
+    RemoveGuide {
+        image: ImageId,
+        id: GuideId,
+    },
+    SetGuidePosition {
+        image: ImageId,
+        id: GuideId,
+        position: f64,
+    },
+    SetGuideName {
+        image: ImageId,
+        id: GuideId,
+        name: String,
+    },
+    SetGround {
+        image: ImageId,
+        ground: Option<GuideId>,
     },
     /// Varios cambios que forman un solo paso de deshacer (se aplican en
     /// orden; el inverso es la lista de inversos al revés).
@@ -165,6 +194,48 @@ impl Change {
                 index: doc.move_in_lineup(id, index)?,
                 id,
             },
+            Change::InsertGuide {
+                image,
+                index,
+                guide,
+                ground,
+            } => {
+                let id = guide.id();
+                doc.image_mut(image)?.insert_guide(index, guide, ground)?;
+                Change::RemoveGuide { image, id }
+            }
+            Change::RemoveGuide { image, id } => {
+                let (index, guide, ground) = doc.image_mut(image)?.remove_guide(id)?;
+                Change::InsertGuide {
+                    image,
+                    index,
+                    guide,
+                    ground,
+                }
+            }
+            Change::SetGuidePosition {
+                image,
+                id,
+                position,
+            } => {
+                let position = doc
+                    .image_mut(image)?
+                    .guide_mut(id)?
+                    .replace_position(position);
+                Change::SetGuidePosition {
+                    image,
+                    id,
+                    position,
+                }
+            }
+            Change::SetGuideName { image, id, name } => {
+                let name = doc.image_mut(image)?.guide_mut(id)?.replace_name(name);
+                Change::SetGuideName { image, id, name }
+            }
+            Change::SetGround { image, ground } => {
+                let ground = doc.image_mut(image)?.replace_ground(ground)?;
+                Change::SetGround { image, ground }
+            }
             Change::Batch(changes) => {
                 let mut inverses = Vec::with_capacity(changes.len());
                 for change in changes {
@@ -210,6 +281,21 @@ impl Change {
                 .is_some_and(|i| i.measurement(*id).is_some()),
             Change::InsertLineup { id, .. } => !doc.lineup().contains(id),
             Change::RemoveLineup { id } => doc.lineup().contains(id),
+            // Devolver una guía borrada: no debe existir, debe caber y, si
+            // era el suelo, la imagen no debe haber elegido otro después.
+            Change::InsertGuide {
+                image,
+                guide,
+                ground,
+                ..
+            } => doc.image(*image).is_some_and(|i| {
+                i.guide(guide.id()).is_none()
+                    && i.guides().len() < MAX_GUIDES
+                    && !(*ground && i.ground().is_some())
+            }),
+            Change::RemoveGuide { image, id } => {
+                doc.image(*image).is_some_and(|i| i.guide(*id).is_some())
+            }
             Change::Batch(changes) => changes.iter().all(|c| c.applies_out_of_order(doc)),
             Change::SetImageName { .. }
             | Change::SetDisplayUnit { .. }
@@ -217,6 +303,9 @@ impl Change {
             | Change::SetMeasurementName { .. }
             | Change::SetShape { .. }
             | Change::SetMarkingError { .. }
+            | Change::SetGuidePosition { .. }
+            | Change::SetGuideName { .. }
+            | Change::SetGround { .. }
             | Change::MoveInLineup { .. } => false,
         }
     }

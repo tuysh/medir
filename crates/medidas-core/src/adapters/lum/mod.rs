@@ -14,7 +14,8 @@
 //! versión capaz de representar el documento (v1 si no tiene reglas de
 //! cabezas ni fichas, v2 si tiene reglas pero no fichas, v3 si sus fichas
 //! no usan el punto más alto ni la planta del pie, v4 si no tiene
-//! contornos, v5 si la comparativa está vacía), para que las versiones
+//! contornos, v5 si la comparativa está vacía, v6 si ninguna imagen tiene
+//! guías), para que las versiones
 //! anteriores de la app sigan abriendo lo que no usa nada nuevo;
 //! [`FORMAT_VERSION`] es la más nueva que se escribe y se lee. Hasta ahora
 //! las versiones solo añaden tipos de registro o valores dentro de uno (v6
@@ -33,6 +34,7 @@
 //! - v4: puntos 10 y 11 de la ficha (punto más alto y planta del pie).
 //! - v5: registro de medida 8 (contorno estimado).
 //! - v6: registros de documento tras las imágenes; el 0, la comparativa.
+//! - v7: registro de documento 1 (líneas guía y suelo de cada imagen).
 //!
 //! **Robustez.** Toda longitud o recuento se contrasta con los bytes que
 //! quedan en el archivo antes de reservar memoria; los valores se validan
@@ -64,7 +66,7 @@ pub const EXTENSION: &str = "lum";
 pub const MAGIC: [u8; 8] = [0x89, b'L', b'U', b'M', b'\r', b'\n', 0x1A, b'\n'];
 /// Versión de formato más nueva que esta compilación escribe y lee (cada
 /// archivo se escribe con la menor que lo puede representar).
-pub const FORMAT_VERSION: u16 = 6;
+pub const FORMAT_VERSION: u16 = 7;
 
 const HEADER_LEN: u64 = 8 + 2 + 2;
 const TRAILER_LEN: u64 = 4;

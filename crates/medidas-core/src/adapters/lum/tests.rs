@@ -22,9 +22,11 @@ fn full_document() -> Document {
 /// con las dos, v4 con la ficha usando además punto más alto y planta, v5
 /// con dos contornos (uno enlazado con la primera distancia y otro con la
 /// profundidad supuesta), v6 con una comparativa (ficha, altura, una
-/// entrada pendiente cuya medida se borró y la regla de cabezas). Con 1 a 5
-/// reproduce exactamente lo que escribía la app publicada de cada versión
-/// (ver los archivos de `tests/fixtures`).
+/// entrada pendiente cuya medida se borró y la regla de cabezas), v7 con
+/// guías (en la primera imagen, dos horizontales, una de ellas el suelo, y
+/// una vertical renombrada; en la segunda, una vertical sin suelo; y una
+/// guía borrada). Con 1 a 6 reproduce exactamente lo que escribía la app
+/// publicada de cada versión (ver los archivos de `tests/fixtures`).
 fn document(version: u16) -> Document {
     let mut ed = Editor::new();
     ed.set_marking_error(2.25).unwrap();
@@ -124,6 +126,17 @@ fn document(version: u16) -> Document {
             ed.add_to_lineup(id).unwrap();
         }
         ed.remove_measurement(b, gone).unwrap();
+    }
+    if version >= 7 {
+        use crate::domain::GuideOrientation::{Horizontal, Vertical};
+        let eyes = ed.add_guide(a, Horizontal, 300.25).unwrap();
+        ed.rename_guide(a, eyes, "Ojos «altos»").unwrap();
+        let ground = ed.add_guide(a, Horizontal, 1000.5).unwrap();
+        let gone = ed.add_guide(a, Vertical, 3.0).unwrap();
+        ed.add_guide(a, Vertical, 1920.0).unwrap();
+        ed.remove_guide(a, gone).unwrap();
+        ed.set_ground(a, Some(ground)).unwrap();
+        ed.add_guide(b, Vertical, 10.125).unwrap();
     }
     ed.document().clone()
 }
@@ -398,14 +411,15 @@ fn declared_version(bytes: &[u8]) -> u16 {
 /// más alto o la planta.
 #[test]
 fn writes_the_minimum_version() {
-    assert_eq!(FORMAT_VERSION, 6);
+    assert_eq!(FORMAT_VERSION, 7);
     assert_eq!(declared_version(&encode(&Document::new())), 1);
     assert_eq!(declared_version(&encode(&document(1))), 1);
     assert_eq!(declared_version(&encode(&document(2))), 2);
     assert_eq!(declared_version(&encode(&document(3))), 3);
     assert_eq!(declared_version(&encode(&document(4))), 4);
     assert_eq!(declared_version(&encode(&document(5))), 5);
-    assert_eq!(declared_version(&encode(&full_document())), 6);
+    assert_eq!(declared_version(&encode(&document(6))), 6);
+    assert_eq!(declared_version(&encode(&full_document())), 7);
     // Borrar la única regla vuelve a v1.
     let mut ed = Editor::new();
     let img = ed.add_image("a", vec![1], 10, 10).unwrap();
@@ -468,6 +482,26 @@ fn writes_the_minimum_version() {
     ed.add_to_lineup(d).unwrap();
     assert_eq!(declared_version(&encode(ed.document())), 6);
     ed.remove_measurement(img, d).unwrap();
+    assert_eq!(declared_version(&encode(ed.document())), 6);
+    ed.remove_from_lineup(d).unwrap();
+    assert_eq!(declared_version(&encode(ed.document())), 1);
+
+    // Una guía sube a v7, con o sin suelo y con o sin comparativa; quitarla
+    // vuelve a la versión anterior.
+    use crate::domain::GuideOrientation::Horizontal;
+    let g = ed.add_guide(img, Horizontal, 5.0).unwrap();
+    assert_eq!(declared_version(&encode(ed.document())), 7);
+    ed.set_ground(img, Some(g)).unwrap();
+    assert_eq!(declared_version(&encode(ed.document())), 7);
+    let d = ed
+        .add_measurement(
+            img,
+            Shape::from_points(ToolKind::Distance, vec![p(0.0, 0.0), p(0.0, 3.0)]).unwrap(),
+        )
+        .unwrap();
+    ed.add_to_lineup(d).unwrap();
+    assert_eq!(declared_version(&encode(ed.document())), 7);
+    ed.remove_guide(img, g).unwrap();
     assert_eq!(declared_version(&encode(ed.document())), 6);
     ed.remove_from_lineup(d).unwrap();
     assert_eq!(declared_version(&encode(ed.document())), 1);
@@ -1471,7 +1505,7 @@ fn real_v5_file_opens_and_saves_back_identically() {
 #[test]
 fn lineup_round_trips_in_v6() {
     use crate::domain::MeasurementId;
-    let doc = full_document();
+    let doc = document(6);
     let bytes = encode(&doc);
     assert_eq!(declared_version(&bytes), 6);
     let back = decode(&bytes).unwrap();
@@ -1519,8 +1553,13 @@ fn lineup_record(ids: &[u64], len: u32) -> Vec<u8> {
 /// Archivo v6 de una imagen con una distancia (id 2) y `count` registros
 /// de documento (`records`, concatenados). `next_id` = 100.
 fn v6_file(records: &[Vec<u8>], count: u32) -> Vec<u8> {
+    doc_records_file(6, records, count)
+}
+
+/// Como [`v6_file`], declarando la versión `version` (≥ 6).
+fn doc_records_file(version: u16, records: &[Vec<u8>], count: u32) -> Vec<u8> {
     let rec = measurement_record(0, 32, &points(&[0.0, 0.0, 3.0, 4.0]));
-    let mut v = one_image_v(6, &rec, 1, 2);
+    let mut v = one_image_v(version, &rec, 1, 2);
     v.truncate(v.len() - 4); // sin CRC
     v.extend_from_slice(&count.to_le_bytes());
     for r in records {
@@ -1605,7 +1644,7 @@ fn malformed_document_records_are_typed_errors() {
 #[test]
 fn damaged_bodies_with_valid_crc_never_panic() {
     let bytes = encode(&full_document());
-    assert_eq!(declared_version(&bytes), 6);
+    assert_eq!(declared_version(&bytes), 7);
     let body = bytes.len() - 4;
     for i in 8..body {
         for v in [0x00u8, 0x01, 0x7F, 0x80, 0xFF, bytes[i] ^ 0x10] {
@@ -1662,4 +1701,307 @@ fn lineup_count_above_the_maximum_is_corrupt() {
     rec.extend_from_slice(&n.to_le_bytes());
     let r = decode(&v6_file(&[rec], 1));
     assert!(matches!(r, Err(LumError::Corrupt(_))), "{r:?}");
+}
+
+/// Archivo v6 auténtico, escrito con el código del commit 32911be (antes de
+/// las guías) con `encode(&document(6))`, que entonces era
+/// `full_document()`: lo de v5 más una comparativa con una entrada
+/// pendiente.
+const V6_FIXTURE: &[u8] = include_bytes!("../../../tests/fixtures/v6-completo.lum");
+
+#[test]
+fn real_v6_file_opens_and_saves_back_identically() {
+    assert_eq!(declared_version(V6_FIXTURE), 6);
+    let doc = decode(V6_FIXTURE).unwrap();
+    assert_eq!(doc.lineup().len(), 4);
+    assert!(doc
+        .images()
+        .iter()
+        .all(|img| img.guides().is_empty() && img.ground().is_none()));
+    // Es el documento que se construye hoy sin guías, y al volver a
+    // guardarlo sale idéntico byte a byte (sigue siendo v6).
+    assert_eq!(doc, document(6));
+    assert_eq!(encode(&doc), V6_FIXTURE);
+}
+
+#[test]
+fn guides_round_trip_in_v7() {
+    use crate::domain::{GuideLevel, GuideOrientation};
+    let doc = full_document();
+    let bytes = encode(&doc);
+    assert_eq!(declared_version(&bytes), 7);
+    let back = decode(&bytes).unwrap();
+    assert_eq!(back, doc);
+    assert_eq!(encode(&back), bytes);
+
+    let [a, b] = back.images() else {
+        panic!("se esperaban dos imágenes");
+    };
+    let guides: Vec<_> = a
+        .guides()
+        .iter()
+        .map(|g| (g.name(), g.orientation(), g.position()))
+        .collect();
+    assert_eq!(
+        guides,
+        [
+            ("Ojos «altos»", GuideOrientation::Horizontal, 300.25),
+            ("Guía 2", GuideOrientation::Horizontal, 1000.5),
+            ("Guía 4", GuideOrientation::Vertical, 1920.0),
+        ]
+    );
+    assert_eq!(a.ground(), Some(a.guides()[1].id()));
+    assert_eq!(b.guides().len(), 1);
+    assert_eq!(b.guides()[0].orientation(), GuideOrientation::Vertical);
+    assert_eq!(b.guides()[0].position(), 10.125);
+    assert_eq!(b.ground(), None);
+    // Mismos niveles tras la ida y vuelta.
+    for img in [a, b] {
+        for g in img.guides() {
+            assert_eq!(
+                back.guide_level(img.id(), g.id()),
+                doc.guide_level(img.id(), g.id())
+            );
+        }
+    }
+    assert_eq!(
+        back.guide_level(a.id(), a.guides()[1].id()),
+        Ok(GuideLevel::Ground)
+    );
+
+    // Un documento solo con guías (sin comparativa) también es v7 y vuelve
+    // igual.
+    let mut ed = Editor::new();
+    let img = ed.add_image("a", vec![1], 10, 20).unwrap();
+    let g = ed
+        .add_guide(img, GuideOrientation::Horizontal, 20.0)
+        .unwrap();
+    ed.add_guide(img, GuideOrientation::Vertical, 0.0).unwrap();
+    ed.set_ground(img, Some(g)).unwrap();
+    let bytes = encode(ed.document());
+    assert_eq!(declared_version(&bytes), 7);
+    assert_eq!(&decode(&bytes).unwrap(), ed.document());
+}
+
+/// Guía a mano: id, orientación, posición y nombre.
+fn guide_bytes(id: u64, orientation: u8, position: f64, name: &str) -> Vec<u8> {
+    let mut v = id.to_le_bytes().to_vec();
+    v.push(orientation);
+    v.extend_from_slice(&position.to_le_bytes());
+    v.extend_from_slice(&(name.len() as u32).to_le_bytes());
+    v.extend_from_slice(name.as_bytes());
+    v
+}
+
+/// Entrada de una imagen del registro de guías.
+fn guide_image(image: u64, ground: u64, guides: &[Vec<u8>]) -> Vec<u8> {
+    let mut v = image.to_le_bytes().to_vec();
+    v.extend_from_slice(&ground.to_le_bytes());
+    v.extend_from_slice(&(guides.len() as u32).to_le_bytes());
+    for g in guides {
+        v.extend_from_slice(g);
+    }
+    v
+}
+
+/// Registro de documento de las guías con las entradas dadas; longitud
+/// declarada `len` o, sin ella, la correcta.
+fn guides_record(entries: &[Vec<u8>], len: Option<u32>) -> Vec<u8> {
+    let payload: usize = 4 + entries.iter().map(Vec::len).sum::<usize>();
+    let mut v = vec![1u8];
+    v.extend_from_slice(&len.unwrap_or(payload as u32).to_le_bytes());
+    v.extend_from_slice(&(entries.len() as u32).to_le_bytes());
+    for e in entries {
+        v.extend_from_slice(e);
+    }
+    v
+}
+
+/// Archivo v7 de una imagen 10×10 (id 1) con una distancia (id 2) y el
+/// registro de guías dado. `next_id` = 100.
+fn v7_guides(entries: &[Vec<u8>]) -> Vec<u8> {
+    doc_records_file(7, &[guides_record(entries, None)], 1)
+}
+
+#[test]
+fn handcrafted_guides_record_is_valid() {
+    use crate::domain::{GuideId, GuideOrientation};
+    let doc = decode(&v7_guides(&[guide_image(
+        1,
+        5,
+        &[
+            guide_bytes(5, 0, 10.0, "suelo"),
+            guide_bytes(6, 1, 0.0, "eje"),
+        ],
+    )]))
+    .unwrap();
+    let img = &doc.images()[0];
+    assert_eq!(img.ground(), Some(GuideId::from_raw(5)));
+    assert_eq!(img.guides().len(), 2);
+    assert_eq!(img.guides()[1].orientation(), GuideOrientation::Vertical);
+    assert_eq!(img.guides()[1].name(), "eje");
+    // Con comparativa y guías, en cualquier orden.
+    let lineup = lineup_record(&[2], 12);
+    let guides = guides_record(&[guide_image(1, 0, &[guide_bytes(5, 0, 1.0, "g")])], None);
+    for records in [
+        [lineup.clone(), guides.clone()],
+        [guides.clone(), lineup.clone()],
+    ] {
+        let doc = decode(&doc_records_file(7, &records, 2)).unwrap();
+        assert_eq!(doc.lineup().len(), 1);
+        assert_eq!(doc.images()[0].guides().len(), 1);
+    }
+}
+
+#[test]
+fn malformed_guides_records_are_typed_errors() {
+    use crate::domain::GuideId;
+    let g = |id, o, pos| guide_bytes(id, o, pos, "g");
+    let invalid = |entries: &[Vec<u8>]| match decode(&v7_guides(entries)) {
+        Err(LumError::Invalid(e)) => e,
+        other => panic!("se esperaba Invalid: {other:?}"),
+    };
+    let corrupt = |bytes: Vec<u8>| {
+        let r = decode(&bytes);
+        assert!(matches!(r, Err(LumError::Corrupt(_))), "{r:?}");
+    };
+    // Imagen inexistente.
+    assert_eq!(
+        invalid(&[guide_image(7, 0, &[g(5, 0, 1.0)])]),
+        DomainError::UnknownImage(ImageId::from_raw(7))
+    );
+    // Suelo que no es una guía de la imagen, o es vertical.
+    assert_eq!(
+        invalid(&[guide_image(1, 9, &[g(5, 0, 1.0)])]),
+        DomainError::UnknownGuide(GuideId::from_raw(9))
+    );
+    assert_eq!(
+        invalid(&[guide_image(1, 5, &[g(5, 1, 1.0)])]),
+        DomainError::GroundNotHorizontal
+    );
+    // Posición no finita o fuera de la imagen (10×10).
+    for pos in [f64::NAN, f64::INFINITY, -0.5, 10.5] {
+        for o in [0, 1] {
+            assert_eq!(
+                invalid(&[guide_image(1, 0, &[g(5, o, pos)])]),
+                DomainError::GuideOutsideImage,
+                "{o} {pos}"
+            );
+        }
+    }
+    // Ids: 0, ≥ next_id, repetidos entre guías o con otro elemento.
+    for id in [0, 100, u64::MAX] {
+        assert_eq!(
+            invalid(&[guide_image(1, 0, &[g(id, 0, 1.0)])]),
+            DomainError::InvalidIdCounter
+        );
+    }
+    assert_eq!(
+        invalid(&[guide_image(1, 0, &[g(5, 0, 1.0), g(5, 1, 1.0)])]),
+        DomainError::DuplicateId(5)
+    );
+    for other in [1, 2] {
+        assert_eq!(
+            invalid(&[guide_image(1, 0, &[g(other, 0, 1.0)])]),
+            DomainError::DuplicateId(other)
+        );
+    }
+    // Nombre vacío.
+    assert_eq!(
+        invalid(&[guide_image(1, 0, &[guide_bytes(5, 0, 1.0, " ")])]),
+        DomainError::EmptyName
+    );
+    // Orientación desconocida, imagen repetida o sin guías.
+    corrupt(v7_guides(&[guide_image(1, 0, &[g(5, 2, 1.0)])]));
+    corrupt(v7_guides(&[
+        guide_image(1, 0, &[g(5, 0, 1.0)]),
+        guide_image(1, 0, &[g(6, 0, 1.0)]),
+    ]));
+    corrupt(v7_guides(&[guide_image(1, 0, &[])]));
+    // Registro de guías repetido.
+    let rec = guides_record(&[guide_image(1, 0, &[g(5, 0, 1.0)])], None);
+    corrupt(doc_records_file(7, &[rec.clone(), rec.clone()], 2));
+    // Longitud declarada incoherente.
+    let len = rec.len() as u32 - 5;
+    for bad in [0, 4, len - 1, len + 1, len + 100] {
+        let mut r = rec.clone();
+        r[1..5].copy_from_slice(&bad.to_le_bytes());
+        let res = decode(&doc_records_file(7, &[r], 1));
+        assert!(
+            matches!(res, Err(LumError::Corrupt(_) | LumError::Truncated)),
+            "{bad}: {res:?}"
+        );
+    }
+    // Recuentos desorbitados o que no caben, antes de reservar nada.
+    let mut many_images = vec![1u8];
+    many_images.extend_from_slice(&4u32.to_le_bytes());
+    many_images.extend_from_slice(&u32::MAX.to_le_bytes());
+    corrupt(doc_records_file(7, &[many_images], 1));
+    let mut wide = vec![1u8];
+    wide.extend_from_slice(&4u32.to_le_bytes());
+    wide.extend_from_slice(&1000u32.to_le_bytes());
+    let r = decode(&doc_records_file(7, &[wide], 1));
+    assert!(matches!(r, Err(LumError::Truncated)), "{r:?}");
+    let mut too_many = guide_image(1, 0, &[]);
+    let n = crate::domain::MAX_GUIDES as u32 + 1;
+    too_many[16..20].copy_from_slice(&n.to_le_bytes());
+    corrupt(v7_guides(&[too_many]));
+    let mut overflow = guide_image(1, 0, &[]);
+    overflow[16..20].copy_from_slice(&50u32.to_le_bytes());
+    let r = decode(&v7_guides(&[overflow]));
+    assert!(matches!(r, Err(LumError::Truncated)), "{r:?}");
+    // Datos truncados dentro de una guía.
+    let mut cut = guide_image(1, 0, &[g(5, 0, 1.0)]);
+    cut.truncate(cut.len() - 1);
+    let r = decode(&v7_guides(&[cut]));
+    assert!(
+        matches!(r, Err(LumError::Truncated | LumError::Corrupt(_))),
+        "{r:?}"
+    );
+    // Datos sobrantes tras el registro.
+    let mut extra = v7_guides(&[guide_image(1, 0, &[g(5, 0, 1.0)])]);
+    extra.splice(extra.len() - 4..extra.len() - 4, [0u8; 3]);
+    corrupt(fix_crc(extra));
+}
+
+#[test]
+fn v6_file_with_guides_record_is_rejected() {
+    let rec = guides_record(&[guide_image(1, 0, &[guide_bytes(5, 0, 1.0, "g")])], None);
+    let r = decode(&doc_records_file(6, &[rec], 1));
+    assert!(matches!(r, Err(LumError::UnsupportedFeature(_))), "{r:?}");
+    // Hasta v5 no hay registros de documento.
+    let mut v5 = v7_guides(&[guide_image(1, 0, &[guide_bytes(5, 0, 1.0, "g")])]);
+    v5[8..10].copy_from_slice(&5u16.to_le_bytes());
+    assert!(matches!(decode(&fix_crc(v5)), Err(LumError::Corrupt(_))));
+}
+
+#[test]
+fn writer_rejects_nothing_the_reader_accepts_for_guides() {
+    // Una imagen con el máximo de guías se guarda y se vuelve a abrir.
+    use crate::domain::{Guide, GuideId, GuideOrientation, MAX_GUIDES};
+    let doc = full_document();
+    let mut images = doc.images().to_vec();
+    let base = doc.next_id();
+    let guides = (0..MAX_GUIDES as u64)
+        .map(|i| {
+            Guide::new(
+                GuideId::from_raw(base + i),
+                format!("g{i}"),
+                GuideOrientation::Horizontal,
+                (i % 1080) as f64,
+            )
+            .unwrap()
+        })
+        .collect();
+    images[0] = images[0]
+        .clone()
+        .with_guides(guides, Some(GuideId::from_raw(base)))
+        .unwrap();
+    let doc = Document::restore(base + MAX_GUIDES as u64, doc.marking_error_px(), images)
+        .unwrap()
+        .with_lineup(doc.lineup().to_vec())
+        .unwrap();
+    let back = decode(&encode(&doc)).unwrap();
+    assert_eq!(back, doc);
+    assert_eq!(back.images()[0].guides().len(), MAX_GUIDES);
 }

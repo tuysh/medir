@@ -1,6 +1,6 @@
 use std::fmt;
 
-use super::{ImageId, Landmark, MeasurementId, ReferenceId, UnitId};
+use super::{GuideId, ImageId, Landmark, MeasurementId, ReferenceId, UnitId};
 
 /// Errores del dominio. Ningún dato de entrada provoca un pánico: todo valor
 /// inválido termina en una de estas variantes.
@@ -109,6 +109,18 @@ pub enum DomainError {
     NotInLineup(MeasurementId),
     /// La comparativa ya tiene el máximo de entradas ([`crate::MAX_LINEUP`]).
     LineupFull,
+    UnknownGuide(GuideId),
+    /// Posición de una guía no finita o fuera de la imagen (`0 ..= alto`
+    /// si es horizontal, `0 ..= ancho` si es vertical).
+    GuideOutsideImage,
+    /// El suelo solo puede ser una guía horizontal.
+    GroundNotHorizontal,
+    /// La imagen ya tiene suelo (al devolver una guía borrada que lo era).
+    GroundAlreadySet,
+    /// La imagen ya tiene el máximo de guías ([`crate::MAX_GUIDES`]).
+    TooManyGuides {
+        max: usize,
+    },
 }
 
 impl fmt::Display for DomainError {
@@ -180,6 +192,13 @@ impl fmt::Display for DomainError {
             AlreadyInLineup(id) => write!(f, "la medida {} ya está en la comparativa", id.raw()),
             NotInLineup(id) => write!(f, "la medida {} no está en la comparativa", id.raw()),
             LineupFull => f.write_str("la comparativa ya tiene el máximo de entradas"),
+            UnknownGuide(id) => write!(f, "la guía {} no existe", id.raw()),
+            GuideOutsideImage => f.write_str("la guía debe quedar dentro de la imagen"),
+            GroundNotHorizontal => f.write_str("solo una guía horizontal puede ser el suelo"),
+            GroundAlreadySet => f.write_str("la imagen ya tiene suelo"),
+            TooManyGuides { max } => {
+                write!(f, "la imagen ya tiene el máximo de guías ({max})")
+            }
         }
     }
 }

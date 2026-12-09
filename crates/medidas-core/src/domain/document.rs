@@ -1,10 +1,10 @@
-use super::calibration::{DEFAULT_MARKING_ERROR_PX, MAX_MARKING_ERROR_PX};
+use super::calibration::{path_sigma, DEFAULT_MARKING_ERROR_PX, MAX_MARKING_ERROR_PX};
 use super::presets::stature_from_head;
 use super::tools::{Ratio, RawReading, ToolKind};
 use super::{
-    Bwh, Calibration, Canon, Dimension, DomainError, Estimate, GirthReading, GirthZone, LengthUnit,
-    Measurement, Quantity, Reading, RealLength, ReferenceImage, Shape, SheetReading, Unit,
-    MAX_LINEUP,
+    Bwh, Calibration, Canon, Dimension, DomainError, Estimate, GirthReading, GirthZone, GuideLevel,
+    GuideOrientation, LengthUnit, Measurement, Quantity, Reading, RealLength, ReferenceImage,
+    Shape, SheetReading, Unit, MAX_LINEUP,
 };
 
 macro_rules! id_type {
@@ -42,15 +42,19 @@ id_type!(
     /// Id estable de una referencia de calibración.
     ReferenceId
 );
+id_type!(
+    /// Id estable de una línea guía.
+    GuideId
+);
 
 /// Valor máximo admitido del contador de ids al reconstruir un documento:
 /// deja margen de sobra para que `alloc_id` nunca desborde.
 const MAX_NEXT_ID: u64 = u64::MAX / 2;
 
 /// Documento: varias imágenes de referencia, cada una con su calibración y
-/// sus medidas, y la comparativa entre personajes. Los ids de imágenes,
-/// medidas, unidades y referencias salen de un único contador y nunca se
-/// reutilizan.
+/// sus medidas y sus guías, y la comparativa entre personajes. Los ids de
+/// imágenes, medidas, unidades, referencias y guías salen de un único
+/// contador y nunca se reutilizan.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Document {
     images: Vec<ReferenceImage>,
@@ -95,6 +99,7 @@ impl Document {
             ids.extend(img.references().iter().map(|r| r.id().raw()));
             ids.extend(img.custom_units().iter().map(|u| u.id().raw()));
             ids.extend(img.measurements().iter().map(|m| m.id().raw()));
+            ids.extend(img.guides().iter().map(|g| g.id().raw()));
         }
         ids.sort_unstable();
         if let Some(w) = ids.windows(2).find(|w| w[0] == w[1]) {
@@ -249,6 +254,44 @@ impl Document {
                 })
             }
             RawReading::Ratio(r) => Reading::Ratio(r),
+        })
+    }
+
+    /// Lo que se muestra junto a una guía:
+    ///
+    /// - la guía suelo: [`GuideLevel::Ground`];
+    /// - otra horizontal de una imagen con suelo: [`GuideLevel::Height`],
+    ///   su altura sobre el suelo (`y_suelo − y`: positiva hacia arriba,
+    ///   negativa por debajo) en la unidad de visualización de la imagen, o
+    ///   en píxeles si no está disponible (como [`Document::evaluate_in`]).
+    ///   Margen: las dos guías se colocan a mano, cada una con el error de
+    ///   marcado `e` del documento en su eje; la diferencia de dos
+    ///   posiciones independientes tiene σ = e·√2, como la altura proyectada
+    ///   entre dos puntos. A eso se suma la incertidumbre de la escala;
+    /// - horizontal sin suelo, o vertical: [`GuideLevel::Position`], su
+    ///   `y` o su `x` en píxeles sin margen.
+    pub fn guide_level(&self, image: ImageId, id: GuideId) -> Result<GuideLevel<'_>, DomainError> {
+        let img = self.image(image).ok_or(DomainError::UnknownImage(image))?;
+        let guide = img.guide(id).ok_or(DomainError::UnknownGuide(id))?;
+        let ground = match (guide.orientation(), img.ground()) {
+            (_, Some(g)) if g == id => return Ok(GuideLevel::Ground),
+            (GuideOrientation::Horizontal, Some(g)) => img.guide(g),
+            _ => None,
+        };
+        let e = self.marking_error_px;
+        Ok(match ground {
+            Some(ground) => GuideLevel::Height(img.quantity(
+                Estimate::new(ground.position() - guide.position(), path_sigma(e, 2)),
+                Dimension::Length,
+                img.display_unit(),
+                e,
+            )),
+            None => GuideLevel::Position(img.quantity(
+                Estimate::exact(guide.position()),
+                Dimension::Length,
+                Unit::Pixel,
+                e,
+            )),
         })
     }
 

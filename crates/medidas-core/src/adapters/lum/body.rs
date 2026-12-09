@@ -1,10 +1,11 @@
 //! Cuerpo del formato `.lum`, común a todas las versiones.
 //!
 //! **Versiones.** La disposición del cuerpo es la misma desde la versión 1;
-//! cada versión solo añade tipos de registro (ver [`shape_since`]),
-//! valores nuevos dentro de uno (ver [`sheet_since`]) o, en v6, una lista
-//! de registros de documento al final que las anteriores no tienen (ver
-//! [`DOCUMENT_RECORDS_SINCE`]; la única rama por versión). Por eso hay un único
+//! cada versión solo añade tipos de registro (ver [`shape_since`] y
+//! [`document_record_since`]), valores nuevos dentro de uno (ver
+//! [`sheet_since`]) o, en v6, una lista de registros de documento al final
+//! que las anteriores no tienen (ver [`DOCUMENT_RECORDS_SINCE`]; la única
+//! rama por versión). Por eso hay un único
 //! lector que recibe la versión declarada en la cabecera y rechaza con
 //! [`LumError::UnsupportedFeature`] lo posterior a ella (un archivo que se
 //! declara v1 y trae una regla de cabezas está mal formado). El escritor
@@ -36,6 +37,9 @@
 //!   comparativa (registro de documento 0). Solo se escribe v6 si la
 //!   comparativa no está vacía; hasta v5 la lista no existe y el cuerpo
 //!   acaba en la última imagen.
+//! - v7: líneas guía y suelo de cada imagen (registro de documento 1). Solo
+//!   se escribe v7 si alguna imagen tiene guías; un archivo v6 con el
+//!   registro 1 se rechaza con [`LumError::UnsupportedFeature`].
 //!
 //! Todos los enteros y `f64` en little-endian. Textos: `u32` longitud +
 //! UTF-8. Las referencias y las medidas van como registros
@@ -55,6 +59,17 @@
 //!             `Corrupt`; id 0 o ≥ next_id, o repetido ⇒ `Invalid`. Como en
 //!             la proporción, el id puede no existir (medida borrada). Sin
 //!             el registro, la comparativa está vacía.
+//!   1 guías (desde v7): nº imágenes u32 · imagen_guías*; solo las
+//!             imágenes con alguna guía, cada una como mucho una vez.
+//!     imagen_guías: id u64 de imagen · id u64 de la guía suelo (0 = sin
+//!             suelo) · nº guías u32 (≥ 1) · guía*, en el orden de la imagen
+//!     guía:   id u64 · orientación u8 (0 horizontal, 1 vertical; otra ⇒
+//!             `Corrupt`) · posición f64 (`y` o `x` en px de imagen) · nombre
+//!             Imagen repetida o sin guías, o recuento por encima del tope
+//!             (`MAX_GUIDES` por imagen) ⇒ `Corrupt`; imagen inexistente,
+//!             posición no finita o fuera de la imagen, suelo que no es una
+//!             guía horizontal de esa imagen, id 0, ≥ next_id o repetido
+//!             (con cualquier otro id del documento) ⇒ `Invalid`.
 //! imagen:     id u64 · nombre · ancho u32 · alto u32 · unidad
 //!             · nº refs u32 · referencia* · nº unidades u32 · unidad_pers*
 //!             · nº medidas u32 · medida* · nº bytes u64 · bytes
@@ -92,10 +107,11 @@ use std::io::{Read, Write};
 use super::codec::{Input, Output};
 use super::LumError;
 use crate::domain::{
-    Angle, Axis, CustomUnit, Distance, Document, Girth, GirthZone, HeadRuler, ImageBytes, ImageId,
-    ImageParts, Landmark, LengthUnit, Measurement, MeasurementId, Point, Polyline, Projected,
-    Ratio, RealLength, Rectangle, Reference, ReferenceId, ReferenceImage, ReferenceKind,
-    ReferenceSource, Shape, Sheet, Unit, UnitId, MAX_NAME_BYTES, MAX_PATH_POINTS,
+    Angle, Axis, CustomUnit, Distance, Document, DomainError, Girth, GirthZone, Guide, GuideId,
+    GuideOrientation, HeadRuler, ImageBytes, ImageId, ImageParts, Landmark, LengthUnit,
+    Measurement, MeasurementId, Point, Polyline, Projected, Ratio, RealLength, Rectangle,
+    Reference, ReferenceId, ReferenceImage, ReferenceKind, ReferenceSource, Shape, Sheet, Unit,
+    UnitId, MAX_NAME_BYTES, MAX_PATH_POINTS,
 };
 
 // Topes de recuento: los aplican tanto el escritor como el lector, de modo
@@ -106,6 +122,7 @@ const MAX_UNITS: u32 = 10_000;
 const MAX_MEASUREMENTS: u32 = 1_000_000;
 const MAX_POINTS: u32 = MAX_PATH_POINTS as u32;
 const MAX_LINEUP: u32 = crate::domain::MAX_LINEUP as u32;
+const MAX_GUIDES: u32 = crate::domain::MAX_GUIDES as u32;
 /// Registros de documento: cada tipo va como mucho una vez, así que bastan
 /// muy pocos; el tope solo acota un recuento dañado.
 const MAX_DOCUMENT_RECORDS: u32 = 256;
@@ -116,6 +133,9 @@ const MIN_RECORD: u64 = 8 + 4 + 1 + 4;
 const MIN_UNIT: u64 = 8 + 4 + 32;
 const MIN_DOCUMENT_RECORD: u64 = 1 + 4;
 const LINEUP_ENTRY: u64 = 8;
+const MIN_GUIDE_IMAGE: u64 = 8 + 8 + 4;
+/// Guía sin el texto del nombre: id, orientación, posición y longitud.
+const GUIDE_FIXED: u64 = 8 + 1 + 8 + 4;
 const POINT: u64 = 16;
 
 const REF_LENGTH: u8 = 0;
@@ -123,6 +143,17 @@ const REF_LENGTH: u8 = 0;
 /// Primera versión con registros de documento tras las imágenes.
 const DOCUMENT_RECORDS_SINCE: u16 = 6;
 const DOC_LINEUP: u8 = 0;
+const DOC_GUIDES: u8 = 1;
+
+/// Primera versión del formato que admite cada tipo de registro de
+/// documento; `None` si esta compilación no lo conoce.
+const fn document_record_since(tag: u8) -> Option<u16> {
+    match tag {
+        DOC_LINEUP => Some(DOCUMENT_RECORDS_SINCE),
+        DOC_GUIDES => Some(7),
+        _ => None,
+    }
+}
 
 const SHAPE_DISTANCE: u8 = 0;
 const SHAPE_POLYLINE: u8 = 1;
@@ -202,14 +233,26 @@ fn shape_version(shape: &Shape) -> u16 {
     }
 }
 
+/// `true` si alguna imagen tiene guías (registro de documento 1).
+fn has_guides(doc: &Document) -> bool {
+    doc.images().iter().any(|img| !img.guides().is_empty())
+}
+
 /// Menor versión del formato capaz de representar `doc`: la de sus formas
-/// y, si la comparativa no está vacía, la de los registros de documento.
+/// y la de los registros de documento que necesite (comparativa no vacía,
+/// guías).
 pub(super) fn min_version(doc: &Document) -> u16 {
-    let floor = if doc.lineup().is_empty() {
+    let lineup = if doc.lineup().is_empty() {
         1
     } else {
         DOCUMENT_RECORDS_SINCE
     };
+    let guides = if has_guides(doc) {
+        document_record_since(DOC_GUIDES).unwrap_or(super::FORMAT_VERSION)
+    } else {
+        1
+    };
+    let floor = lineup.max(guides);
     doc.images()
         .iter()
         .flat_map(|img| img.measurements())
@@ -261,7 +304,8 @@ pub(super) fn write_body<W: Write>(
         out.u64(bytes.len() as u64)?;
         out.put(bytes)?;
     }
-    // `version` ≥ `min_version`: con comparativa siempre es ≥ 6.
+    // `version` ≥ `min_version`: con comparativa siempre es ≥ 6, con guías
+    // ≥ 7.
     if version >= DOCUMENT_RECORDS_SINCE {
         write_document_records(out, doc)?;
     }
@@ -271,7 +315,8 @@ pub(super) fn write_body<W: Write>(
 /// Registros de documento (desde v6). Solo se escriben los no vacíos.
 fn write_document_records<W: Write>(out: &mut Output<W>, doc: &Document) -> Result<(), LumError> {
     let lineup = doc.lineup();
-    out.u32(u32::from(!lineup.is_empty()))?;
+    let guides = has_guides(doc);
+    out.u32(u32::from(!lineup.is_empty()) + u32::from(guides))?;
     if !lineup.is_empty() {
         if lineup.len() > MAX_LINEUP as usize {
             return Err(LumError::TooLarge);
@@ -281,6 +326,38 @@ fn write_document_records<W: Write>(out: &mut Output<W>, doc: &Document) -> Resu
         out.count_max(lineup.len(), MAX_LINEUP)?;
         for id in lineup {
             out.u64(id.raw())?;
+        }
+    }
+    if guides {
+        write_guides(out, doc)?;
+    }
+    Ok(())
+}
+
+/// Registro de documento de las guías (desde v7): solo las imágenes que
+/// tienen alguna.
+fn write_guides<W: Write>(out: &mut Output<W>, doc: &Document) -> Result<(), LumError> {
+    let guided = || doc.images().iter().filter(|img| !img.guides().is_empty());
+    let len = guided().fold(4, |len, img| {
+        img.guides().iter().fold(len + MIN_GUIDE_IMAGE, |len, g| {
+            len + GUIDE_FIXED + g.name().len() as u64
+        })
+    });
+    out.u8(DOC_GUIDES)?;
+    out.u32(payload_len(len)?)?;
+    out.count_max(guided().count(), MAX_IMAGES)?;
+    for img in guided() {
+        out.u64(img.id().raw())?;
+        out.u64(img.ground().map_or(0, |id| id.raw()))?;
+        out.count_max(img.guides().len(), MAX_GUIDES)?;
+        for g in img.guides() {
+            out.u64(g.id().raw())?;
+            out.u8(match g.orientation() {
+                GuideOrientation::Horizontal => 0,
+                GuideOrientation::Vertical => 1,
+            })?;
+            out.f64(g.position())?;
+            out.string(g.name())?;
         }
     }
     Ok(())
@@ -406,25 +483,117 @@ pub(super) fn read_body<R: Read>(input: &mut Input<R>, version: u16) -> Result<D
     for _ in 0..n_images {
         images.push(read_image(input, version)?);
     }
-    let doc = Document::restore(next_id, marking_error, images)?;
     if version < DOCUMENT_RECORDS_SINCE {
-        return Ok(doc);
+        return Ok(Document::restore(next_id, marking_error, images)?);
     }
     let mut lineup = None;
+    let mut guides = None;
     let n = input.count(MAX_DOCUMENT_RECORDS, MIN_DOCUMENT_RECORD)?;
     for _ in 0..n {
-        record(input, |input, tag, len| match tag {
-            DOC_LINEUP if lineup.is_some() => {
-                Err(LumError::Corrupt("registro de documento repetido"))
+        record(input, |input, tag, len| {
+            if !document_record_since(tag).is_some_and(|since| since <= version) {
+                return Err(LumError::UnsupportedFeature("dato del documento"));
             }
-            DOC_LINEUP => {
-                lineup = Some(read_lineup(input, len)?);
-                Ok(())
+            let repeated = || LumError::Corrupt("registro de documento repetido");
+            match tag {
+                DOC_LINEUP if lineup.is_some() => Err(repeated()),
+                DOC_LINEUP => {
+                    lineup = Some(read_lineup(input, len)?);
+                    Ok(())
+                }
+                DOC_GUIDES if guides.is_some() => Err(repeated()),
+                DOC_GUIDES => {
+                    guides = Some(read_guides(input)?);
+                    Ok(())
+                }
+                _ => Err(LumError::UnsupportedFeature("dato del documento")),
             }
-            _ => Err(LumError::UnsupportedFeature("dato del documento")),
         })?;
     }
+    // Las guías entran en sus imágenes antes de reconstruir el documento:
+    // así `Document::restore` comprueba sus ids con todos los demás.
+    let images = match guides {
+        Some(guides) => attach_guides(images, guides)?,
+        None => images,
+    };
+    let doc = Document::restore(next_id, marking_error, images)?;
     Ok(doc.with_lineup(lineup.unwrap_or_default())?)
+}
+
+/// Guías de una imagen leídas del registro de documento 1.
+struct ImageGuides {
+    image: ImageId,
+    ground: Option<GuideId>,
+    /// `None` cuando ya se han entregado a su imagen.
+    guides: Option<Vec<Guide>>,
+}
+
+/// Carga del registro de las guías. La longitud la comprueba [`record`].
+fn read_guides<R: Read>(input: &mut Input<R>) -> Result<Vec<ImageGuides>, LumError> {
+    let n = input.count(MAX_IMAGES, MIN_GUIDE_IMAGE)?;
+    let mut entries = Vec::with_capacity(n.min(64));
+    for _ in 0..n {
+        let image = ImageId::from_raw(input.u64()?);
+        let ground = match input.u64()? {
+            0 => None,
+            id => Some(GuideId::from_raw(id)),
+        };
+        let count = input.count(MAX_GUIDES, GUIDE_FIXED)?;
+        if count == 0 {
+            return Err(LumError::Corrupt(
+                "imagen sin guías en el registro de guías",
+            ));
+        }
+        let mut guides = Vec::with_capacity(count.min(64));
+        for _ in 0..count {
+            let id = GuideId::from_raw(input.u64()?);
+            let orientation = match input.u8()? {
+                0 => GuideOrientation::Horizontal,
+                1 => GuideOrientation::Vertical,
+                _ => return Err(LumError::Corrupt("orientación de guía desconocida")),
+            };
+            let position = input.f64()?;
+            let name = input.string(MAX_NAME_BYTES)?;
+            guides.push(Guide::new(id, name, orientation, position)?);
+        }
+        entries.push(ImageGuides {
+            image,
+            ground,
+            guides: Some(guides),
+        });
+    }
+    entries.sort_unstable_by_key(|e| e.image);
+    if entries.windows(2).any(|w| w[0].image == w[1].image) {
+        return Err(LumError::Corrupt("imagen repetida en el registro de guías"));
+    }
+    Ok(entries)
+}
+
+/// Pone a cada imagen sus guías (`entries` ordenado por id de imagen, sin
+/// repetidos). Una entrada de una imagen que no existe es inválida. Si dos
+/// imágenes comparten id, la segunda se queda sin guías y
+/// `Document::restore` rechaza el id repetido.
+fn attach_guides(
+    images: Vec<ReferenceImage>,
+    mut entries: Vec<ImageGuides>,
+) -> Result<Vec<ReferenceImage>, LumError> {
+    let images = images
+        .into_iter()
+        .map(|img| {
+            let Ok(i) = entries.binary_search_by_key(&img.id(), |e| e.image) else {
+                return Ok(img);
+            };
+            let e = &mut entries[i];
+            match e.guides.take() {
+                Some(guides) => img.with_guides(guides, e.ground),
+                None => Ok(img),
+            }
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    if let Some(e) = entries.iter().find(|e| e.guides.is_some()) {
+        return Err(DomainError::UnknownImage(e.image).into());
+    }
+    Ok(images)
 }
 
 /// Carga del registro de la comparativa: recuento + ids.
