@@ -738,7 +738,7 @@ fn shape_integration() {
     assert_eq!(ToolKind::Sheet.name(), "Ficha");
     assert_eq!(ToolKind::Sheet.input(), crate::domain::ToolInput::Landmarks);
     let pos = |k| ToolKind::ALL.iter().position(|&x| x == k).unwrap();
-    assert_eq!(pos(ToolKind::Sheet) + 1, pos(ToolKind::Ratio));
+    assert_eq!(pos(ToolKind::Sheet) + 1, pos(ToolKind::Girth));
     assert_eq!(
         Shape::from_points(ToolKind::Sheet, vec![p(0.0, 0.0), p(0.0, 1.0)]),
         Err(DomainError::NotPointBased)

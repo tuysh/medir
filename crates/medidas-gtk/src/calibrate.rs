@@ -9,6 +9,7 @@ use gtk::{gdk, glib};
 use medidas_core::presets::{average_adult_stature, presets_in};
 use medidas_core::{LengthUnit, Point, Preset, PresetFamily, RealLength, ReferenceSource, Unit};
 
+use crate::dropdown;
 use crate::hit::Owner;
 use crate::state::Tool;
 use crate::ui::Ui;
@@ -131,14 +132,12 @@ pub fn show(ui: &Rc<Ui>, path: Vec<Point>, by_click: bool) {
     form.append(&length_row);
 
     let info = gtk::Label::new(None);
-    info.set_wrap(true);
-    info.set_xalign(0.0);
+    wrap_within_form(&info);
     info.add_css_class("dim-label");
     form.append(&info);
 
     let error = gtk::Label::new(None);
-    error.set_wrap(true);
-    error.set_xalign(0.0);
+    wrap_within_form(&error);
     error.add_css_class("error");
     error.set_visible(false);
     form.append(&error);
@@ -205,6 +204,9 @@ pub fn show(ui: &Rc<Ui>, path: Vec<Point>, by_click: bool) {
     {
         let update = update.clone();
         preset_drop.connect_selected_notify(move |_| update(false));
+    }
+    for drop in [&kind_drop, &preset_drop, &unit_drop] {
+        dropdown::release_pointer_when_list_closes(drop);
     }
 
     // Aceptar.
@@ -419,6 +421,20 @@ pub fn show(ui: &Rc<Ui>, path: Vec<Point>, by_click: bool) {
         }
     ));
     popover.popup();
+}
+
+/// Ajuste de línea para los textos del formulario (información del catálogo
+/// y errores). Sin límite de ancho natural, un texto largo pide una sola
+/// línea y ensancha el popover a más del doble: se sale de la ventana y,
+/// donde el escritorio limita el tamaño de las ventanas emergentes, GTK lo
+/// cierra porque el contenido no cabe (se pierde el trazo). Con el ancho
+/// natural mínimo, el texto parte línea dentro del ancho del formulario y el
+/// popover solo crece en alto.
+fn wrap_within_form(label: &gtk::Label) {
+    label.set_wrap(true);
+    label.set_xalign(0.0);
+    label.set_width_chars(1);
+    label.set_max_width_chars(1);
 }
 
 /// Texto informativo de un elemento del catálogo.

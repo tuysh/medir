@@ -24,11 +24,11 @@ pub use document::{Document, ImageId, MeasurementId, ReferenceId, UnitId};
 pub use error::DomainError;
 pub use geometry::{Point, MAX_COORDINATE, MIN_LENGTH_PX};
 pub use image::{ImageBytes, ImageParts, ReferenceImage};
-pub use measurement::{Measurement, Reading, SheetReading, SheetValue};
+pub use measurement::{Bwh, GirthReading, Measurement, Reading, SheetReading, SheetValue};
 pub use presets::{Canon, Preset, PresetFamily, PresetValue};
 pub use tools::{
-    Angle, Axis, Distance, HeadRuler, Landmark, Polyline, Projected, Ratio, Rectangle, Shape,
-    Sheet, ToolInput, ToolKind,
+    Angle, Axis, Distance, Girth, GirthZone, HeadRuler, Landmark, Polyline, Projected, Ratio,
+    Rectangle, Shape, Sheet, ToolInput, ToolKind, GIRTH_MODEL_UNCERTAINTY,
 };
 pub use units::{
     decimals_for, decimals_for_value, format_number, CustomUnit, Dimension, Estimate, LengthUnit,

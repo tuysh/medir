@@ -21,8 +21,8 @@ sesiones y para ver de un vistazo qué falta.
 |---|---------|--------|----|
 | 1 | Regla de cabezas | Hecha | #3 |
 | 2 | Ficha guiada del personaje | Hecha | #4 |
-| 3 | Altura con y sin extras | En revisión | #6 |
-| 4 | Contorno estimado (busto, cintura, cadera) | Pendiente | — |
+| 3 | Altura con y sin extras | Hecha | #6 |
+| 4 | Contorno estimado (busto, cintura, cadera) | En revisión | #8 |
 | 5 | Comparativa entre personajes | Pendiente | — |
 | 6 | Líneas guía y niveles | Pendiente | — |
 | 7 | Círculo/elipse y división de segmentos | Pendiente | — |
@@ -220,22 +220,74 @@ abajo), y cuánto añade cada extra.
 
 ## 4. Contorno estimado (busto, cintura, cadera)
 
-Estima un perímetro a partir del ancho de frente y, si existe, la
-profundidad de perfil, tratándolo como una elipse. Con solo la vista frontal
-supone la profundidad y lo indica con un margen amplio.
+Estima un perímetro del cuerpo a partir de su ancho de frente, tratando la
+sección como una elipse. Es una **estimación**: una imagen plana no contiene
+el contorno.
 
-- [ ] Diseño: de dónde sale la profundidad (segunda medida, segunda imagen
-      de perfil, o proporción supuesta) y cómo se enlazan.
-- [ ] Núcleo: perímetro de elipse (aproximación de Ramanujan) con
-      propagación de error.
-- [ ] Núcleo: proporciones profundidad/ancho supuestas por zona (busto,
-      cintura, cadera) y su tolerancia; el resultado dice si es supuesto.
-- [ ] Núcleo: etiqueta de zona para poder mostrar «B-C-C».
-- [ ] `.lum`: registro nuevo y subida de versión, con tests.
-- [ ] Interfaz: herramienta (ancho + zona), enlace con la medida de perfil.
-- [ ] Interfaz: resultado con aviso claro de que es una estimación.
-- [ ] Tests de núcleo y de interfaz.
-- [ ] Verificación, `CLAUDE.md`, pull request.
+**Diseño**
+
+- Herramienta nueva `ToolKind::Girth` / `Shape::Girth` («Contorno»), módulo
+  `domain/tools/girth.rs`. Dos clics: los dos bordes del cuerpo a esa altura.
+- Cada contorno lleva una **zona** (`GirthZone`): busto, cintura, cadera o
+  extremidad/cuello.
+- La **profundidad** sale de una de dos fuentes:
+  - por defecto, se **supone** como una proporción profundidad/ancho propia
+    de la zona, con una tolerancia amplia; el resultado lo dice;
+  - si se **enlaza** con otra medida de longitud (típicamente una anchura
+    tomada en una vista de perfil, de la misma imagen o de otra calibrada),
+    se usa esa profundidad real.
+- Perímetro por la aproximación de Ramanujan, con margen: error de marcado,
+  tolerancia de la profundidad supuesta y un término por no ser el cuerpo
+  una elipse exacta.
+- El contorno cuenta como longitud (su perímetro) en proporciones
+  (cintura/cadera), pero no sirve de referencia ni de unidad.
+- Resumen «B-C-C» de la imagen cuando hay busto, cintura y cadera.
+- Registro `.lum` nuevo ⇒ versión de formato 5.
+
+**Núcleo (`medidas-core`)**
+
+- [x] `GirthZone` (nombre y proporción supuesta con su tolerancia) y `Girth`
+      (dos puntos, zona, enlace opcional a una medida de profundidad).
+- [x] Perímetro de elipse con propagación de error; el resultado indica si
+      la profundidad es supuesta.
+- [x] Profundidad enlazada: misma imagen o imagen distinta calibrada; errores
+      claros si la medida enlazada falta, no es una longitud o no se puede
+      comparar.
+- [x] `Editor`: crear el contorno, cambiar su zona y su enlace de
+      profundidad (deshacer incluido).
+- [x] `RawReading`/`Reading` y su texto (`Cintura ≈ 68 cm ± 6 (profundidad
+      supuesta)`); cuenta como longitud en proporciones.
+- [x] Resumen B-C-C de una imagen.
+- [x] `.lum` versión 5: registro del contorno; versiones anteriores intactas;
+      fixture v4 real.
+- [x] Tests: geometría, márgenes, enlace (misma y distinta imagen, borrado y
+      deshecho), `Editor`, ida y vuelta `.lum`, registros dañados.
+
+**Interfaz (`medidas-gtk`)**
+
+- [x] Herramienta en la paleta: icono, atajo `N`, textos de ayuda.
+- [x] Zona por defecto según lo que falte en la imagen (busto → cintura →
+      cadera → extremidad), para sacar B-C-C con tres pares de clics.
+- [x] Trazos: segmento del ancho y óvalo que sugiere el contorno; con tests.
+- [x] Inspector: zona, origen de la profundidad (supuesta o medida
+      enlazada), ancho y profundidad usados, y aviso de que es una
+      estimación.
+- [x] Línea B-C-C en el inspector.
+- [x] Tests de interfaz: crear, cambiar zona, enlazar profundidad, deshacer.
+
+**Cierre**
+
+- [x] Verificación independiente (verificador): apta; sus observaciones
+      están aplicadas.
+- [x] `CLAUDE.md` al día.
+- [x] Pull request abierto.
+
+**Pendiente conocido**
+
+- Las proporciones profundidad/ancho supuestas son valores aproximados de
+  un cuerpo adulto real; un personaje estilizado puede apartarse bastante.
+  Convendría poder ajustarlas (por ejemplo, por canon).
+- Los contornos se llaman «Contorno N»; podrían tomar el nombre de su zona.
 
 ## 5. Comparativa entre personajes
 

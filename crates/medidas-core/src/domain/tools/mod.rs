@@ -14,6 +14,7 @@
 
 mod angle;
 mod distance;
+mod girth;
 mod head_ruler;
 mod polyline;
 mod projected;
@@ -23,6 +24,8 @@ mod sheet;
 
 pub use angle::Angle;
 pub use distance::Distance;
+pub(crate) use girth::GirthEstimates;
+pub use girth::{Girth, GirthZone, GIRTH_MODEL_UNCERTAINTY};
 pub use head_ruler::HeadRuler;
 pub use polyline::Polyline;
 pub use projected::{Axis, Projected};
@@ -32,7 +35,7 @@ pub(crate) use sheet::SheetEstimates;
 pub use sheet::{Landmark, Sheet};
 
 use super::calibration::{path_sigma, MAX_PATH_POINTS};
-use super::{Document, DomainError, Estimate, MeasurementId, Point};
+use super::{Document, DomainError, Estimate, ImageId, MeasurementId, Point};
 
 /// Tipo de herramienta, sin datos: para la barra de herramientas y para
 /// saber qué entrada pedir al usuario.
@@ -46,6 +49,7 @@ pub enum ToolKind {
     Rectangle,
     HeadRuler,
     Sheet,
+    Girth,
     Ratio,
 }
 
@@ -63,7 +67,7 @@ pub enum ToolInput {
 }
 
 impl ToolKind {
-    pub const ALL: [ToolKind; 9] = [
+    pub const ALL: [ToolKind; 10] = [
         ToolKind::Distance,
         ToolKind::Polyline,
         ToolKind::Angle,
@@ -72,6 +76,7 @@ impl ToolKind {
         ToolKind::Rectangle,
         ToolKind::HeadRuler,
         ToolKind::Sheet,
+        ToolKind::Girth,
         ToolKind::Ratio,
     ];
 
@@ -86,15 +91,18 @@ impl ToolKind {
             ToolKind::Rectangle => "Rectángulo",
             ToolKind::HeadRuler => "Regla de cabezas",
             ToolKind::Sheet => "Ficha",
+            ToolKind::Girth => "Contorno",
             ToolKind::Ratio => "Proporción",
         }
     }
 
     pub const fn input(self) -> ToolInput {
         match self {
-            ToolKind::Distance | ToolKind::Height | ToolKind::Width | ToolKind::Rectangle => {
-                ToolInput::Points { min: 2, max: 2 }
-            }
+            ToolKind::Distance
+            | ToolKind::Height
+            | ToolKind::Width
+            | ToolKind::Rectangle
+            | ToolKind::Girth => ToolInput::Points { min: 2, max: 2 },
             ToolKind::Angle | ToolKind::HeadRuler => ToolInput::Points { min: 3, max: 3 },
             ToolKind::Polyline => ToolInput::Points {
                 min: 2,
@@ -116,6 +124,7 @@ pub enum Shape {
     Rectangle(Rectangle),
     HeadRuler(HeadRuler),
     Sheet(Sheet),
+    Girth(Girth),
     Ratio(Ratio),
 }
 
@@ -146,6 +155,8 @@ pub(crate) enum RawReading {
     },
     /// Ficha: longitudes en px (margen ± = σ) y proporciones.
     Sheet(SheetEstimates),
+    /// Contorno: perímetro, ancho y profundidad en px (margen ± = σ).
+    Girth(GirthEstimates),
     Ratio(Estimate),
 }
 
@@ -153,7 +164,9 @@ impl Shape {
     /// Construye la forma de una herramienta a partir de los clics del
     /// usuario, en orden. Para [`ToolKind::Ratio`] usa [`Shape::ratio`] y
     /// para [`ToolKind::Sheet`], [`Shape::sheet`] (ambas dan
-    /// [`DomainError::NotPointBased`] aquí).
+    /// [`DomainError::NotPointBased`] aquí). [`ToolKind::Girth`] crea un
+    /// contorno de cintura con la profundidad supuesta; para otra zona o un
+    /// enlace, [`Shape::girth`].
     pub fn from_points(kind: ToolKind, points: Vec<Point>) -> Result<Shape, DomainError> {
         Ok(match kind {
             ToolKind::Distance => {
@@ -182,6 +195,10 @@ impl Shape {
                 let [crown, chin, ground] = exactly(&points)?;
                 Shape::HeadRuler(HeadRuler::new(crown, chin, ground)?)
             }
+            ToolKind::Girth => {
+                let [a, b] = exactly(&points)?;
+                Shape::Girth(Girth::new(a, b, GirthZone::Waist, None)?)
+            }
             ToolKind::Sheet | ToolKind::Ratio => return Err(DomainError::NotPointBased),
         })
     }
@@ -196,6 +213,16 @@ impl Shape {
         Sheet::new(points).map(Shape::Sheet)
     }
 
+    /// Contorno entre los bordes `a` y `b` (ver [`Girth::new`]).
+    pub fn girth(
+        a: Point,
+        b: Point,
+        zone: GirthZone,
+        depth: Option<MeasurementId>,
+    ) -> Result<Shape, DomainError> {
+        Girth::new(a, b, zone, depth).map(Shape::Girth)
+    }
+
     pub fn kind(&self) -> ToolKind {
         match self {
             Shape::Distance(_) => ToolKind::Distance,
@@ -208,6 +235,7 @@ impl Shape {
             Shape::Rectangle(_) => ToolKind::Rectangle,
             Shape::HeadRuler(_) => ToolKind::HeadRuler,
             Shape::Sheet(_) => ToolKind::Sheet,
+            Shape::Girth(_) => ToolKind::Girth,
             Shape::Ratio(_) => ToolKind::Ratio,
         }
     }
@@ -222,6 +250,7 @@ impl Shape {
             Shape::Rectangle(t) => t.points(),
             Shape::HeadRuler(t) => t.points(),
             Shape::Sheet(t) => t.points(),
+            Shape::Girth(t) => t.points(),
             Shape::Ratio(_) => &[],
         }
     }
@@ -236,13 +265,18 @@ impl Shape {
             Shape::Rectangle(t) => t.set_point(index, p),
             Shape::HeadRuler(t) => t.set_point(index, p),
             Shape::Sheet(t) => t.set_point(index, p),
+            Shape::Girth(t) => t.set_point(index, p),
             Shape::Ratio(_) => Err(DomainError::PointIndexOutOfRange { index, len: 0 }),
         }
     }
 
     /// Longitud en píxeles y su desviación, si la forma es una longitud.
     /// La regla de cabezas y la ficha cuentan como longitud por su
-    /// estatura, que está definida aunque el resto esté mal colocado.
+    /// estatura, que está definida aunque el resto esté mal colocado. El
+    /// contorno **no**: su perímetro no es una longitud recta y no debe
+    /// servir de referencia, unidad, transferencia de escala, cabeza ni
+    /// profundidad de otro contorno (solo cuenta como longitud en las
+    /// proporciones, que leen su perímetro con [`Shape::raw`]).
     pub(crate) fn length_px(&self, marking_error_px: f64) -> Option<(f64, f64)> {
         match self {
             Shape::HeadRuler(t) => return Some((t.stature_px(), path_sigma(marking_error_px, 2))),
@@ -270,7 +304,8 @@ impl Shape {
     }
 
     /// Resultado de las herramientas puramente geométricas; `None` para las
-    /// que dependen del documento (proporción).
+    /// que dependen del documento (proporción y contorno, que puede tomar
+    /// su profundidad de otra medida).
     fn raw_geometry(&self, marking_error_px: f64) -> Option<Result<RawReading, DomainError>> {
         let e = marking_error_px;
         Some(match self {
@@ -281,13 +316,15 @@ impl Shape {
             Shape::Rectangle(t) => Ok(t.raw(e)),
             Shape::HeadRuler(t) => t.raw(e),
             Shape::Sheet(t) => t.raw(e),
-            Shape::Ratio(_) => return None,
+            Shape::Girth(_) | Shape::Ratio(_) => return None,
         })
     }
 
-    pub(crate) fn raw(&self, doc: &Document) -> Result<RawReading, DomainError> {
+    /// Resultado en píxeles de la medida, que está en la imagen `image`.
+    pub(crate) fn raw(&self, doc: &Document, image: ImageId) -> Result<RawReading, DomainError> {
         match self {
             Shape::Ratio(r) => r.evaluate(doc).map(RawReading::Ratio),
+            Shape::Girth(g) => g.raw(doc, image),
             other => other
                 .raw_geometry(doc.marking_error_px())
                 .unwrap_or(Err(DomainError::NotPointBased)),
