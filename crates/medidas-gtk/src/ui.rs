@@ -28,6 +28,7 @@ use medidas_core::{ImageId, Landmark, Shape, ToolKind};
 
 use crate::calibrate;
 use crate::canvas::Canvas;
+use crate::compare::CompareWindow;
 use crate::hit::{self, Owner};
 use crate::inspector::Inspector;
 use crate::paint::{self, cursor_name};
@@ -80,6 +81,8 @@ pub struct Ui {
     pub toast: Toast,
     pub sidebar: Sidebar,
     pub inspector: Inspector,
+    /// Ventana de comparativa; se crea la primera vez que se abre.
+    pub compare: RefCell<Option<Rc<CompareWindow>>>,
 }
 
 /// Lo que muestra la cabecera y el lienzo, copiado del estado para no tener
@@ -121,6 +124,7 @@ impl Ui {
         self.refresh_chrome();
         self.update_sidebar(rebuild);
         self.update_inspector(rebuild);
+        self.update_compare(rebuild);
         self.canvas.queue_draw();
     }
 

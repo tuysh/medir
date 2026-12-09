@@ -2084,3 +2084,300 @@ fn gui_girth_dangling_depth_can_go_back_to_assumed() {
         "elegir «Supuesta» no desenlazó la medida borrada (el desplegable ya mostraba «Supuesta»)"
     );
 }
+
+// ----- Comparativa entre personajes -----
+
+/// Dos imágenes («Ana» 100 cm y «Beto» 120 cm, calibradas con un segmento de
+/// 100 px) con una altura de 100 px cada una, ya en la comparativa.
+fn lineup_setup(ui: &Rc<Ui>, dir: &Path) -> Vec<medidas_core::MeasurementId> {
+    ui.import_paths(vec![
+        png(dir, "Ana.png", 100, 200),
+        png(dir, "Beto.png", 100, 200),
+    ]);
+    let mut ids = Vec::new();
+    {
+        let mut st = ui.state.borrow_mut();
+        let images: Vec<_> = st
+            .editor
+            .document()
+            .images()
+            .iter()
+            .map(|i| i.id())
+            .collect();
+        for (img, cm) in images.into_iter().zip([100.0, 120.0]) {
+            st.editor
+                .add_reference(
+                    img,
+                    medidas_core::ReferenceSource::CharacterHeight,
+                    vec![Point::new(0.0, 0.0), Point::new(0.0, 100.0)],
+                    medidas_core::RealLength::new(cm, LengthUnit::Centimeter).unwrap(),
+                )
+                .unwrap();
+            let shape = Shape::from_points(
+                ToolKind::Height,
+                vec![Point::new(20.0, 0.0), Point::new(20.0, 100.0)],
+            )
+            .unwrap();
+            let m = st.editor.add_measurement(img, shape).unwrap();
+            st.editor.add_to_lineup(m).unwrap();
+            ids.push(m);
+        }
+    }
+    ui.refresh_all();
+    pump();
+    ids
+}
+
+fn lineup_ids(ui: &Ui) -> Vec<medidas_core::MeasurementId> {
+    ui.state.borrow().editor.document().lineup().to_vec()
+}
+
+fn compare_window(ui: &Ui) -> Rc<crate::compare::CompareWindow> {
+    ui.compare.borrow().clone().expect("la ventana no existe")
+}
+
+/// Textos de las tres columnas de cada fila de la lista de la comparativa.
+fn compare_rows(ui: &Ui) -> Vec<Vec<String>> {
+    let list = compare_window(ui).list.clone();
+    let mut rows = Vec::new();
+    let mut i = 0;
+    while let Some(row) = list.row_at_index(i) {
+        let mut labels = Vec::new();
+        descendants(row.upcast_ref(), &mut labels);
+        rows.push(
+            labels
+                .into_iter()
+                .filter_map(|w| w.downcast::<gtk::Label>().ok())
+                .map(|l| l.text().to_string())
+                .collect(),
+        );
+        i += 1;
+    }
+    rows
+}
+
+fn compare_button(ui: &Ui, row: i32, tooltip: &str) -> gtk::Button {
+    let list = compare_window(ui).list.clone();
+    let row = list.row_at_index(row).expect("no hay esa fila");
+    find::<gtk::Button>(&row, |b| {
+        b.tooltip_text().is_some_and(|t| t.starts_with(tooltip))
+    })
+    .unwrap_or_else(|| panic!("no hay botón «{tooltip}»"))
+}
+
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
+fn gui_lineup_add_and_remove_from_inspector() {
+    let (_app, ui, dir) = setup();
+    ui.import_paths(vec![png(&dir, "a.png", 300, 300)]);
+    let m = add_distance(&ui, (0.0, 0.0), (0.0, 40.0));
+    ui.select(Some(Owner::Measurement(m)));
+    pump();
+    let btn = &ui.inspector.compare;
+    assert!(btn.is_visible());
+    assert_eq!(btn.label().unwrap(), "Añadir a la comparativa");
+    btn.emit_clicked();
+    pump();
+    assert_eq!(lineup_ids(&ui), [m]);
+    assert_eq!(btn.label().unwrap(), "Quitar de la comparativa");
+    assert_eq!(ui.toast.label.text(), "Añadida a la comparativa");
+    // «Deshacer» del aviso y el botón vuelven a su estado.
+    click_toast_undo(&ui);
+    assert!(lineup_ids(&ui).is_empty());
+    assert_eq!(btn.label().unwrap(), "Añadir a la comparativa");
+    btn.emit_clicked();
+    pump();
+    btn.emit_clicked();
+    pump();
+    assert!(lineup_ids(&ui).is_empty(), "quitar la devuelve a 0");
+    // Deshacer desde la cabecera devuelve la entrada y el texto sigue al día.
+    ui.undo();
+    pump();
+    assert_eq!(lineup_ids(&ui), [m]);
+    assert_eq!(btn.label().unwrap(), "Quitar de la comparativa");
+}
+
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
+fn gui_lineup_button_absent_for_girth_and_angle() {
+    let (_app, ui, dir) = setup();
+    ui.import_paths(vec![png(&dir, "a.png", 400, 600)]);
+    ui.set_tool(Tool::Measure(ToolKind::Angle));
+    ui.canvas_click(100.0, 100.0, 0);
+    ui.canvas_click(50.0, 100.0, 2000);
+    ui.canvas_click(50.0, 200.0, 4000);
+    pump();
+    assert!(
+        matches!(ui.state.borrow().selection, Some(Owner::Measurement(_))),
+        "el ángulo no quedó seleccionado"
+    );
+    assert!(!ui.inspector.compare.is_visible(), "botón en un ángulo");
+    ui.set_tool(Tool::Measure(ToolKind::Girth));
+    ui.canvas_click(50.0, 300.0, 10_000);
+    ui.canvas_click(150.0, 300.0, 11_000);
+    pump();
+    assert!(!ui.inspector.compare.is_visible(), "botón en un contorno");
+    let d = add_distance(&ui, (0.0, 0.0), (0.0, 40.0));
+    ui.select(Some(Owner::Measurement(d)));
+    pump();
+    assert!(ui.inspector.compare.is_visible());
+}
+
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
+fn gui_lineup_window_rows_and_texts() {
+    let (_app, ui, dir) = setup();
+    lineup_setup(&ui, &dir);
+    assert!(ui.compare.borrow().is_none(), "se creó sin abrirla");
+    ui.show_compare();
+    pump();
+    let win = compare_window(&ui);
+    assert!(win.window.is_visible());
+    assert_eq!(win.stack.visible_child_name().unwrap(), "content");
+    let rows = compare_rows(&ui);
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0][0], "Ana");
+    assert_eq!(rows[0][2], "Referencia");
+    assert_eq!(rows[1][0], "Beto");
+    assert!(rows[1][1].starts_with("120"), "{:?}", rows[1]);
+    assert!(
+        rows[1][2].starts_with("+20") && rows[1][2].ends_with("(+20 %)"),
+        "{:?}",
+        rows[1]
+    );
+}
+
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
+fn gui_lineup_move_changes_order_and_reference() {
+    let (_app, ui, dir) = setup();
+    let ids = lineup_setup(&ui, &dir);
+    ui.show_compare();
+    pump();
+    assert!(!compare_button(&ui, 0, "Subir").is_sensitive());
+    assert!(!compare_button(&ui, 1, "Bajar").is_sensitive());
+    compare_button(&ui, 0, "Bajar").emit_clicked();
+    pump();
+    assert_eq!(lineup_ids(&ui), [ids[1], ids[0]]);
+    let rows = compare_rows(&ui);
+    assert_eq!(rows[0][0], "Beto");
+    assert_eq!(rows[0][2], "Referencia");
+    assert!(rows[1][2].starts_with('−'), "{:?}", rows[1]);
+    // Un solo paso de deshacer.
+    ui.undo();
+    pump();
+    assert_eq!(lineup_ids(&ui), ids);
+    assert_eq!(compare_rows(&ui)[0][0], "Ana");
+}
+
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
+fn gui_lineup_remove_row_and_undo() {
+    let (_app, ui, dir) = setup();
+    let ids = lineup_setup(&ui, &dir);
+    ui.show_compare();
+    pump();
+    compare_button(&ui, 0, "Quitar").emit_clicked();
+    pump();
+    assert_eq!(lineup_ids(&ui), [ids[1]]);
+    assert_eq!(compare_rows(&ui).len(), 1);
+    ui.undo();
+    pump();
+    assert_eq!(lineup_ids(&ui), ids);
+    assert_eq!(compare_rows(&ui).len(), 2);
+}
+
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
+fn gui_lineup_deleted_measurement_is_pending_and_recovers() {
+    let (_app, ui, dir) = setup();
+    let ids = lineup_setup(&ui, &dir);
+    ui.show_compare();
+    pump();
+    {
+        let mut st = ui.state.borrow_mut();
+        let img = st
+            .editor
+            .document()
+            .find_measurement(ids[1])
+            .unwrap()
+            .0
+            .id();
+        st.editor.remove_measurement(img, ids[1]).unwrap();
+    }
+    ui.refresh();
+    pump();
+    let rows = compare_rows(&ui);
+    assert_eq!(rows.len(), 2, "la entrada pendiente desapareció");
+    assert_eq!(rows[1][0], "Medida borrada");
+    assert_eq!(rows[1][2], "Medida borrada");
+    ui.undo();
+    pump();
+    assert_eq!(compare_rows(&ui)[1][0], "Beto");
+}
+
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
+fn gui_lineup_empty_state() {
+    let (_app, ui, dir) = setup();
+    ui.import_paths(vec![png(&dir, "a.png", 100, 100)]);
+    ui.show_compare();
+    pump();
+    let win = compare_window(&ui);
+    assert_eq!(win.stack.visible_child_name().unwrap(), "empty");
+    let empty = win.stack.child_by_name("empty").unwrap();
+    assert!(empty.is_child_visible());
+    let text = find::<gtk::Label>(&empty, |l| l.text().starts_with("Aún no hay personajes"));
+    assert!(text.is_some());
+}
+
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
+fn gui_lineup_window_close_and_reopen() {
+    let (_app, ui, dir) = setup();
+    let ids = lineup_setup(&ui, &dir);
+    ui.show_compare();
+    pump();
+    compare_window(&ui).window.close();
+    pump();
+    assert!(!compare_window(&ui).window.is_visible());
+    // Con la ventana oculta los cambios no la tocan; al abrirla se ponen al día.
+    ui.state
+        .borrow_mut()
+        .editor
+        .remove_from_lineup(ids[0])
+        .unwrap();
+    ui.refresh();
+    pump();
+    ui.show_compare();
+    pump();
+    assert!(compare_window(&ui).window.is_visible());
+    assert_eq!(compare_rows(&ui).len(), 1);
+    // Escape la oculta y Ctrl+L desde la ventana principal la reabre.
+    compare_window(&ui).window.close();
+    pump();
+    ui.show_compare();
+    pump();
+    assert!(compare_window(&ui).window.is_visible());
+}
+
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
+fn gui_lineup_row_activation_goes_to_the_measurement() {
+    let (_app, ui, dir) = setup();
+    let ids = lineup_setup(&ui, &dir);
+    ui.show_compare();
+    pump();
+    let first_image = ui.state.borrow().editor.document().images()[0].id();
+    assert_ne!(ui.state.borrow().active, Some(first_image));
+    let row = compare_window(&ui).list.row_at_index(0).unwrap();
+    compare_window(&ui)
+        .list
+        .emit_by_name::<()>("row-activated", &[&row]);
+    pump();
+    assert_eq!(ui.state.borrow().active, Some(first_image));
+    assert_eq!(
+        ui.state.borrow().selection,
+        Some(Owner::Measurement(ids[0]))
+    );
+}

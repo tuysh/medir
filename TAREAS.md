@@ -340,18 +340,18 @@ escala, con suelo común y la diferencia de altura.
 
 **Interfaz (`medidas-gtk`)**
 
-- [ ] Inspector: «Añadir a la comparativa» / «Quitar de la comparativa» en
+- [x] Inspector: «Añadir a la comparativa» / «Quitar de la comparativa» en
       las medidas que cuentan como longitud.
-- [ ] Botón «Comparativa» en la cabecera (icono propio) y atajo; abre la
+- [x] Botón «Comparativa» en la cabecera (icono propio) y atajo; abre la
       ventana secundaria.
-- [ ] Geometría del dibujo sin GTK (escala común, suelo, barras, cabeza,
+- [x] Geometría del dibujo sin GTK (escala común, suelo, barras, cabeza,
       rótulos que no se pisan), con tests.
-- [ ] Ventana: dibujo en un único nodo cairo y lista con mover arriba/abajo
+- [x] Ventana: dibujo en un único nodo cairo y lista con mover arriba/abajo
       y quitar; estado vacío que explica cómo añadir personajes; filas con
       error legibles.
-- [ ] La ventana se actualiza con cada cambio del documento (también
-      deshacer) y no sobrevive al cierre del documento.
-- [ ] Tests de interfaz: añadir desde el inspector, reordenar, quitar,
+- [x] La ventana se actualiza con cada cambio del documento (también
+      deshacer) y se reconstruye al abrir otro documento.
+- [x] Tests de interfaz: añadir desde el inspector, reordenar, quitar,
       deshacer, medida borrada.
 
 **Cierre**

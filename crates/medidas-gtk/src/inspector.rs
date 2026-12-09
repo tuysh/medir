@@ -42,6 +42,9 @@ pub struct Inspector {
     pub meas_list: gtk::ListBox,
     pub meas_ids: RefCell<Vec<MeasurementId>>,
     pub sel_box: gtk::Box,
+    /// «Añadir a la comparativa» / «Quitar de la comparativa» de la medida
+    /// seleccionada (oculto si no cuenta como longitud).
+    pub compare: gtk::Button,
     /// Resumen busto-cintura-cadera de la imagen (oculto si no hay).
     pub bwh: gtk::Label,
     girth: RefCell<Option<GirthWidgets>>,
@@ -53,6 +56,9 @@ pub struct Inspector {
     /// unidad); `None` si está vacío.
     sel_key: Cell<Option<(MeasurementId, bool)>>,
 }
+
+const ADD_TO_LINEUP: &str = "Añadir a la comparativa";
+const REMOVE_FROM_LINEUP: &str = "Quitar de la comparativa";
 
 fn heading(text: &str) -> gtk::Label {
     let l = gtk::Label::new(Some(text));
@@ -141,6 +147,12 @@ impl Inspector {
         )));
         content.append(&meas_list);
 
+        // Fuera de `sel_box`: otras funciones leen sus hijos por posición.
+        let compare = gtk::Button::with_label(ADD_TO_LINEUP);
+        compare.set_halign(gtk::Align::Start);
+        compare.set_visible(false);
+        content.append(&compare);
+
         let sel_box = gtk::Box::new(gtk::Orientation::Vertical, 6);
         content.append(&sel_box);
 
@@ -162,6 +174,7 @@ impl Inspector {
             meas_list,
             meas_ids: RefCell::new(Vec::new()),
             sel_box,
+            compare,
             bwh,
             girth: RefCell::new(None),
             girth_labels: RefCell::new(Vec::new()),
@@ -177,6 +190,11 @@ pub fn connect(ui: &Rc<Ui>) {
         #[weak]
         ui,
         move |_| ui.set_tool(Tool::Calibrate)
+    ));
+    insp.compare.connect_clicked(glib::clone!(
+        #[weak]
+        ui,
+        move |_| ui.toggle_selected_in_lineup()
     ));
     insp.refs_list.connect_row_selected(glib::clone!(
         #[weak]
@@ -682,6 +700,7 @@ impl Ui {
     /// aparecen cuando hay una medida de longitud seleccionada). Se
     /// reconstruye solo si cambia la medida seleccionada.
     fn update_selected_panel(self: &Rc<Self>, rebuild: bool) {
+        self.update_compare_button();
         let insp = &self.inspector;
         let sel_box = &insp.sel_box;
         let selected = {
@@ -842,6 +861,31 @@ impl Ui {
                 }
             }
         ));
+    }
+
+    /// Botón de la comparativa: visible solo con una medida que cuenta como
+    /// longitud seleccionada; su texto dice si ya está en la lista.
+    fn update_compare_button(&self) {
+        let state = {
+            let st = self.state.borrow();
+            match (st.selection, st.active_image()) {
+                (Some(Owner::Measurement(id)), Some(img)) => img
+                    .measurement(id)
+                    .filter(|m| m.shape().counts_as_length())
+                    .map(|_| st.editor.document().lineup().contains(&id)),
+                _ => None,
+            }
+        };
+        let button = &self.inspector.compare;
+        button.set_visible(state.is_some());
+        let label = if state == Some(true) {
+            REMOVE_FROM_LINEUP
+        } else {
+            ADD_TO_LINEUP
+        };
+        if button.label().as_deref() != Some(label) {
+            button.set_label(label);
+        }
     }
 
     /// Línea «B-C-C: 84-58-86 cm» bajo «Medidas».
@@ -1237,7 +1281,7 @@ impl Ui {
 }
 
 /// `0,76`: dos decimales sin ceros sobrantes y con coma.
-fn number_es(v: f64) -> String {
+pub(crate) fn number_es(v: f64) -> String {
     format!("{v:.2}")
         .trim_end_matches('0')
         .trim_end_matches('.')

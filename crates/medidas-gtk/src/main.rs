@@ -14,6 +14,7 @@
 
 mod calibrate;
 mod canvas;
+mod compare;
 mod dialogs;
 mod dropdown;
 #[cfg(test)]
@@ -21,6 +22,7 @@ mod gui_tests;
 mod hit;
 mod icons;
 mod inspector;
+mod lineup;
 mod paint;
 mod shapes;
 mod sheet_guide;
