@@ -52,6 +52,15 @@ pub enum DomainError {
     /// Ficha del personaje cuyo eje del cuerpo (coronilla→planta del pie, o
     /// coronilla→suelo sin planta) mide cero.
     DegenerateSheet,
+    /// Contorno cuyo ancho mide cero o cuya profundidad no es positiva.
+    DegenerateGirth,
+    /// La profundidad de un contorno debe ser una medida de longitud
+    /// (distancia, polilínea, altura/anchura, regla, ficha) distinta del
+    /// propio contorno: no otro contorno, una proporción, un ángulo ni un
+    /// rectángulo.
+    InvalidGirthDepth,
+    /// La operación solo vale para un contorno.
+    NotAGirth,
     /// Falta un punto de la ficha: obligatorio al crearla, o el que
     /// necesita el valor pedido (p. ej. el mentón para usarla como cabeza).
     MissingLandmark(Landmark),
@@ -68,7 +77,8 @@ pub enum DomainError {
     IncomparableScales,
     /// Una proporción no puede referirse a otra proporción.
     NestedRatio,
-    /// La medida a la que se refiere una proporción ya no existe.
+    /// La medida a la que se refiere una proporción (o la profundidad de un
+    /// contorno) ya no existe.
     MissingReference(MeasurementId),
     /// Clave de referencia predefinida desconocida.
     UnknownPreset,
@@ -128,6 +138,13 @@ impl fmt::Display for DomainError {
             DegenerateSheet => {
                 f.write_str("ficha no válida: la coronilla coincide con el suelo o con la planta")
             }
+            DegenerateGirth => {
+                f.write_str("contorno no válido: el ancho o la profundidad miden cero")
+            }
+            InvalidGirthDepth => f.write_str(
+                "la profundidad de un contorno debe ser otra medida de longitud (no un contorno ni una proporción)",
+            ),
+            NotAGirth => f.write_str("la medida no es un contorno"),
             MissingLandmark(l) => write!(f, "falta marcar {}", l.name()),
             DuplicateLandmark(l) => write!(f, "se ha marcado dos veces {}", l.name()),
             MisplacedLandmark(l) => {

@@ -2,8 +2,8 @@ use super::calibration::{DEFAULT_MARKING_ERROR_PX, MAX_MARKING_ERROR_PX};
 use super::presets::stature_from_head;
 use super::tools::{Ratio, RawReading, ToolKind};
 use super::{
-    Calibration, Canon, Dimension, DomainError, Estimate, LengthUnit, Measurement, Quantity,
-    Reading, RealLength, ReferenceImage, SheetReading, Unit,
+    Bwh, Calibration, Canon, Dimension, DomainError, Estimate, GirthReading, GirthZone, LengthUnit,
+    Measurement, Quantity, Reading, RealLength, ReferenceImage, Shape, SheetReading, Unit,
 };
 
 macro_rules! id_type {
@@ -161,7 +161,7 @@ impl Document {
             .measurement(id)
             .ok_or(DomainError::UnknownMeasurement(id))?;
         let e = self.marking_error_px;
-        Ok(match m.shape().raw(self)? {
+        Ok(match m.shape().raw(self, image)? {
             RawReading::Length { px, sigma } => {
                 Reading::Length(img.quantity(Estimate::new(px, sigma), Dimension::Length, unit, e))
             }
@@ -194,13 +194,51 @@ impl Document {
             RawReading::Sheet(raw) => Reading::Sheet(SheetReading::from_estimates(&raw, |est| {
                 img.quantity(est, Dimension::Length, unit, e)
             })),
+            // El perímetro, el ancho y la profundidad salen en px de esta
+            // imagen y se convierten una sola vez con su escala (ver
+            // `Girth::estimates` para la profundidad de otra imagen).
+            RawReading::Girth(g) => {
+                let len = |est| img.quantity(est, Dimension::Length, unit, e);
+                Reading::Girth(GirthReading {
+                    zone: g.zone,
+                    perimeter: len(g.perimeter),
+                    width: len(g.width),
+                    depth: len(g.depth),
+                    depth_assumed: g.depth_assumed,
+                })
+            }
             RawReading::Ratio(r) => Reading::Ratio(r),
+        })
+    }
+
+    /// Resumen B-C-C (busto-cintura-cadera) de la imagen: el perímetro del
+    /// primer contorno de cada zona, en el orden de las medidas, ya en la
+    /// unidad de visualización. Un contorno que no se puede evaluar (p. ej.
+    /// con su medida de profundidad borrada) deja su hueco en `None`; no se
+    /// pasa al siguiente de la misma zona.
+    pub fn bwh(&self, image: ImageId) -> Result<Bwh<'_>, DomainError> {
+        let img = self.image(image).ok_or(DomainError::UnknownImage(image))?;
+        let perimeter = |zone: GirthZone| {
+            let m = img
+                .measurements()
+                .iter()
+                .find(|m| matches!(m.shape(), Shape::Girth(g) if g.zone() == zone))?;
+            match self.evaluate(image, m.id()) {
+                Ok(Reading::Girth(g)) => Some(g.perimeter),
+                _ => None,
+            }
+        };
+        Ok(Bwh {
+            bust: perimeter(GirthZone::Bust),
+            waist: perimeter(GirthZone::Waist),
+            hip: perimeter(GirthZone::Hip),
         })
     }
 
     /// Longitud de una medida de tipo longitud (distancia, polilínea,
     /// altura/anchura o estatura de una regla de cabezas o una ficha) en
-    /// `unit`.
+    /// `unit`. Un contorno no es una longitud recta: da
+    /// [`DomainError::NotALength`].
     pub fn length_in(
         &self,
         image: ImageId,

@@ -43,6 +43,9 @@ pub fn outline(shape: &Shape) -> Vec<Stroke> {
         Shape::Distance(_) | Shape::Polyline(_) | Shape::Angle(_) => {
             vec![Stroke::main(shape.points().to_vec())]
         }
+        // TODO(contorno, UI): trazo provisional, solo el segmento del ancho
+        // (falta el óvalo que sugiere el contorno).
+        Shape::Girth(_) => vec![Stroke::main(shape.points().to_vec())],
         Shape::Projected(p) => {
             let [a, b] = [p.points()[0], p.points()[1]];
             let corner = projected_corner(p.axis(), a, b);
@@ -215,7 +218,8 @@ fn sheet_outline(s: &Sheet) -> Vec<Stroke> {
 pub fn label_anchor(shape: &Shape) -> Option<Point> {
     let mid = |a: Point, b: Point| Point::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0);
     match shape {
-        Shape::Distance(_) | Shape::Projected(_) => {
+        // TODO(contorno, UI): ancla provisional en el centro del ancho.
+        Shape::Distance(_) | Shape::Projected(_) | Shape::Girth(_) => {
             let main = outline(shape).into_iter().next()?;
             Some(mid(main.points[0], main.points[1]))
         }

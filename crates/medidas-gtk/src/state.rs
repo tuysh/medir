@@ -20,7 +20,7 @@ pub enum Tool {
 
 impl Tool {
     /// Orden de la paleta.
-    pub const ALL: [Tool; 11] = [
+    pub const ALL: [Tool; 12] = [
         Tool::Select,
         Tool::Calibrate,
         Tool::Measure(ToolKind::Distance),
@@ -31,6 +31,9 @@ impl Tool {
         Tool::Measure(ToolKind::Rectangle),
         Tool::Measure(ToolKind::HeadRuler),
         Tool::Measure(ToolKind::Sheet),
+        // TODO(contorno, UI): solo en la paleta; sin zona por defecto según
+        // lo que falte ni textos de ayuda propios.
+        Tool::Measure(ToolKind::Girth),
         Tool::Measure(ToolKind::Ratio),
     ];
 
@@ -55,6 +58,8 @@ impl Tool {
             Tool::Measure(ToolKind::Rectangle) => 'r',
             Tool::Measure(ToolKind::HeadRuler) => 'k',
             Tool::Measure(ToolKind::Sheet) => 'f',
+            // TODO(contorno, UI): atajo provisional.
+            Tool::Measure(ToolKind::Girth) => 'n',
             Tool::Measure(ToolKind::Ratio) => 'o',
         }
     }

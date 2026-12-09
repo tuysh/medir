@@ -1,8 +1,8 @@
 use std::fmt;
 
 use super::tools::SheetEstimates;
-use super::units::write_estimate;
-use super::{normalize_name, DomainError, Estimate, MeasurementId, Quantity, Shape};
+use super::units::{decimals_for, write_estimate, write_number};
+use super::{normalize_name, DomainError, Estimate, GirthZone, MeasurementId, Quantity, Shape};
 
 /// Medida colocada sobre una imagen: id estable, nombre editable y forma.
 #[derive(Debug, Clone, PartialEq)]
@@ -75,8 +75,87 @@ pub enum Reading<'a> {
     },
     /// Ficha del personaje: todas sus medidas y proporciones.
     Sheet(SheetReading<'a>),
+    /// Contorno estimado: perímetro, ancho y profundidad usados.
+    Girth(GirthReading<'a>),
     /// Cociente adimensional.
     Ratio(Estimate),
+}
+
+/// Lectura de un contorno estimado ([`super::Girth`]), en la unidad de
+/// visualización de su imagen. Es siempre una **estimación**: el perímetro
+/// lleva el margen del modelo de elipse además del de las medidas.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GirthReading<'a> {
+    pub zone: GirthZone,
+    /// Perímetro estimado.
+    pub perimeter: Quantity<'a>,
+    /// Ancho de frente (distancia entre los dos puntos).
+    pub width: Quantity<'a>,
+    /// Profundidad usada: supuesta por la zona o la de la medida enlazada
+    /// (pasada a la escala de esta imagen si viene de otra).
+    pub depth: Quantity<'a>,
+    /// `true` si la profundidad es la supuesta por la zona, no medida.
+    pub depth_assumed: bool,
+}
+
+/// `Cintura ≈ 68 cm ± 6 (profundidad supuesta)` o, con la profundidad
+/// enlazada, `Cintura ≈ 68 cm ± 4`.
+impl fmt::Display for GirthReading<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} ≈ {}", self.zone.name(), self.perimeter)?;
+        if self.depth_assumed {
+            f.write_str(" (profundidad supuesta)")?;
+        }
+        Ok(())
+    }
+}
+
+/// Resumen B-C-C (busto-cintura-cadera) de una imagen
+/// ([`super::Document::bwh`]): el perímetro del primer contorno de cada
+/// zona, en la unidad de visualización. `None` = no hay contorno de esa
+/// zona o no se puede evaluar.
+///
+/// `Display` da solo los números con la unidad, `84-58-86 cm` (cada valor
+/// redondeado según su margen; `?` en los que faltan), para que la UI
+/// ponga delante la etiqueta que quiera («B-C-C: »). Con todo `None`
+/// ([`Bwh::is_empty`]) no hay nada que mostrar.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Bwh<'a> {
+    pub bust: Option<Quantity<'a>>,
+    pub waist: Option<Quantity<'a>>,
+    pub hip: Option<Quantity<'a>>,
+}
+
+impl Bwh<'_> {
+    /// Ningún contorno de busto, cintura ni cadera evaluable.
+    pub fn is_empty(&self) -> bool {
+        self.bust.is_none() && self.waist.is_none() && self.hip.is_none()
+    }
+
+    /// Los tres valores están.
+    pub fn is_complete(&self) -> bool {
+        self.bust.is_some() && self.waist.is_some() && self.hip.is_some()
+    }
+}
+
+impl fmt::Display for Bwh<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let values = [self.bust, self.waist, self.hip];
+        for (i, q) in values.iter().enumerate() {
+            if i > 0 {
+                f.write_str("-")?;
+            }
+            match q {
+                Some(q) => write_number(f, q.value, decimals_for(q.value, q.margin))?,
+                None => f.write_str("?")?,
+            }
+        }
+        // Las tres son de la misma imagen: misma unidad.
+        if let Some(q) = values.iter().flatten().next() {
+            write!(f, " {}", q.symbol)?;
+        }
+        Ok(())
+    }
 }
 
 /// Lectura de la ficha del personaje. Las longitudes van en la unidad de
@@ -205,7 +284,8 @@ impl<'a> SheetReading<'a> {
 }
 
 /// Formatos: `172 cm ± 4`, `90,0° ± 1,1`, `30 cm × 40 cm · 1200 cm²`,
-/// `7,2 cabezas ± 0,2 · 165 cm ± 3`, `0,482 ± 0,006`; la ficha,
+/// `7,2 cabezas ± 0,2 · 165 cm ± 3`, `0,482 ± 0,006`, el contorno como
+/// [`GirthReading`] (`Cintura ≈ 68 cm ± 6 (profundidad supuesta)`); la ficha,
 /// `158 cm ± 3 · total 172 cm ± 3 · 6,8 cabezas ± 0,2` (la altura total
 /// solo si la hay; las cabezas, solo si las hay).
 impl fmt::Display for Reading<'_> {
@@ -233,6 +313,7 @@ impl fmt::Display for Reading<'_> {
                 }
                 Ok(())
             }
+            Reading::Girth(g) => g.fmt(f),
             Reading::Ratio(e) => e.fmt(f),
         }
     }
@@ -264,6 +345,57 @@ mod tests {
             head: cm(25.0, 0.0),
         };
         assert_eq!(exact.to_string(), "8,00 cabezas · 200,0 cm");
+    }
+
+    fn cm(value: f64, margin: f64) -> Quantity<'static> {
+        Quantity {
+            value,
+            margin,
+            unit: Unit::Length(LengthUnit::Centimeter),
+            symbol: "cm",
+            dimension: Dimension::Length,
+        }
+    }
+
+    #[test]
+    fn girth_display() {
+        let mut g = GirthReading {
+            zone: GirthZone::Waist,
+            perimeter: cm(68.3, 6.1),
+            width: cm(25.0, 0.5),
+            depth: cm(19.0, 3.0),
+            depth_assumed: true,
+        };
+        assert_eq!(
+            Reading::Girth(g).to_string(),
+            "Cintura ≈ 68 cm ± 6 (profundidad supuesta)"
+        );
+        g.depth_assumed = false;
+        g.perimeter = cm(68.2, 4.0);
+        assert_eq!(g.to_string(), "Cintura ≈ 68 cm ± 4");
+        g.zone = GirthZone::Limb;
+        g.perimeter = cm(31.27, 1.6);
+        assert_eq!(g.to_string(), "Extremidad o cuello ≈ 31,3 cm ± 1,6");
+    }
+
+    #[test]
+    fn bwh_display() {
+        let full = Bwh {
+            bust: Some(cm(84.2, 6.0)),
+            waist: Some(cm(58.4, 4.0)),
+            hip: Some(cm(86.1, 1.4)),
+        };
+        assert!(full.is_complete() && !full.is_empty());
+        assert_eq!(full.to_string(), "84-58-86,1 cm");
+        let partial = Bwh {
+            waist: None,
+            ..full
+        };
+        assert!(!partial.is_complete() && !partial.is_empty());
+        assert_eq!(partial.to_string(), "84-?-86,1 cm");
+        let empty = Bwh::default();
+        assert!(empty.is_empty());
+        assert_eq!(empty.to_string(), "?-?-?");
     }
 
     #[test]

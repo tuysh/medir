@@ -246,21 +246,21 @@ el contorno.
 
 **Núcleo (`medidas-core`)**
 
-- [ ] `GirthZone` (nombre y proporción supuesta con su tolerancia) y `Girth`
+- [x] `GirthZone` (nombre y proporción supuesta con su tolerancia) y `Girth`
       (dos puntos, zona, enlace opcional a una medida de profundidad).
-- [ ] Perímetro de elipse con propagación de error; el resultado indica si
+- [x] Perímetro de elipse con propagación de error; el resultado indica si
       la profundidad es supuesta.
-- [ ] Profundidad enlazada: misma imagen o imagen distinta calibrada; errores
+- [x] Profundidad enlazada: misma imagen o imagen distinta calibrada; errores
       claros si la medida enlazada falta, no es una longitud o no se puede
       comparar.
-- [ ] `Editor`: crear el contorno, cambiar su zona y su enlace de
+- [x] `Editor`: crear el contorno, cambiar su zona y su enlace de
       profundidad (deshacer incluido).
-- [ ] `RawReading`/`Reading` y su texto (`Cintura ≈ 68 cm ± 6 (profundidad
+- [x] `RawReading`/`Reading` y su texto (`Cintura ≈ 68 cm ± 6 (profundidad
       supuesta)`); cuenta como longitud en proporciones.
-- [ ] Resumen B-C-C de una imagen.
-- [ ] `.lum` versión 5: registro del contorno; versiones anteriores intactas;
+- [x] Resumen B-C-C de una imagen.
+- [x] `.lum` versión 5: registro del contorno; versiones anteriores intactas;
       fixture v4 real.
-- [ ] Tests: geometría, márgenes, enlace (misma y distinta imagen, borrado y
+- [x] Tests: geometría, márgenes, enlace (misma y distinta imagen, borrado y
       deshecho), `Editor`, ida y vuelta `.lum`, registros dañados.
 
 **Interfaz (`medidas-gtk`)**

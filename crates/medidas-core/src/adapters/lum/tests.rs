@@ -19,9 +19,11 @@ fn full_document() -> Document {
 
 /// Documento con todas las variantes que caben en la versión `version` del
 /// formato: v1 sin regla de cabezas ni ficha, v2 con regla y sin ficha, v3
-/// con las dos, v4 con la ficha usando además punto más alto y planta. Con
-/// 1, 2 y 3 reproduce exactamente lo que escribía la app publicada de cada
-/// versión (ver los archivos de `tests/fixtures`).
+/// con las dos, v4 con la ficha usando además punto más alto y planta, v5
+/// con dos contornos (uno enlazado con la primera distancia y otro con la
+/// profundidad supuesta). Con 1, 2, 3 y 4 reproduce exactamente lo que
+/// escribía la app publicada de cada versión (ver los archivos de
+/// `tests/fixtures`).
 fn document(version: u16) -> Document {
     let mut ed = Editor::new();
     ed.set_marking_error(2.25).unwrap();
@@ -74,6 +76,18 @@ fn document(version: u16) -> Document {
             ToolKind::Ratio => continue,
             ToolKind::HeadRuler if version < 2 => continue,
             ToolKind::Sheet if version < 3 => continue,
+            ToolKind::Girth if version < 5 => continue,
+            ToolKind::Girth => {
+                use crate::domain::GirthZone;
+                let linked =
+                    Shape::girth(p(7.5, 300.25), p(96.0, 301.0), GirthZone::Hip, Some(ids[0]))
+                        .unwrap();
+                ids.push(ed.add_measurement(a, linked).unwrap());
+                let assumed =
+                    Shape::girth(p(12.0, 200.5), p(88.125, 199.0), GirthZone::Bust, None).unwrap();
+                ids.push(ed.add_measurement(a, assumed).unwrap());
+                continue;
+            }
             ToolKind::Sheet => {
                 let sheet = if version < 4 {
                     sample_sheet()
@@ -371,12 +385,13 @@ fn declared_version(bytes: &[u8]) -> u16 {
 /// más alto o la planta.
 #[test]
 fn writes_the_minimum_version() {
-    assert_eq!(FORMAT_VERSION, 4);
+    assert_eq!(FORMAT_VERSION, 5);
     assert_eq!(declared_version(&encode(&Document::new())), 1);
     assert_eq!(declared_version(&encode(&document(1))), 1);
     assert_eq!(declared_version(&encode(&document(2))), 2);
     assert_eq!(declared_version(&encode(&document(3))), 3);
-    assert_eq!(declared_version(&encode(&full_document())), 4);
+    assert_eq!(declared_version(&encode(&document(4))), 4);
+    assert_eq!(declared_version(&encode(&full_document())), 5);
     // Borrar la única regla vuelve a v1.
     let mut ed = Editor::new();
     let img = ed.add_image("a", vec![1], 10, 10).unwrap();
@@ -413,6 +428,25 @@ fn writes_the_minimum_version() {
     ed.remove_measurement(img, v4).unwrap();
     assert_eq!(declared_version(&encode(ed.document())), 3);
     ed.remove_measurement(img, sheet).unwrap();
+    assert_eq!(declared_version(&encode(ed.document())), 1);
+
+    // Un contorno sube a v5, con o sin enlace; quitarlo vuelve a v1.
+    let girth = ed
+        .add_measurement(
+            img,
+            Shape::from_points(ToolKind::Girth, vec![p(0.0, 5.0), p(4.0, 5.0)]).unwrap(),
+        )
+        .unwrap();
+    assert_eq!(declared_version(&encode(ed.document())), 5);
+    let d = ed
+        .add_measurement(
+            img,
+            Shape::from_points(ToolKind::Distance, vec![p(0.0, 0.0), p(0.0, 3.0)]).unwrap(),
+        )
+        .unwrap();
+    ed.set_girth_depth(img, girth, Some(d)).unwrap();
+    assert_eq!(declared_version(&encode(ed.document())), 5);
+    ed.remove_measurement(img, girth).unwrap();
     assert_eq!(declared_version(&encode(ed.document())), 1);
 }
 
@@ -613,7 +647,7 @@ fn sheet_round_trips_in_v3() {
 #[test]
 fn sheet_with_extras_round_trips_in_v4() {
     use crate::domain::Landmark;
-    let doc = full_document();
+    let doc = document(4);
     let bytes = encode(&doc);
     assert_eq!(declared_version(&bytes), 4);
     let back = decode(&bytes).unwrap();
@@ -1184,4 +1218,195 @@ fn saving_through_a_symlink_writes_the_real_file() {
         .collect();
     names.sort();
     assert_eq!(names, vec!["enlace.lum", "real.lum"]);
+}
+
+/// Archivo v4 auténtico, escrito con el código del commit ed83820 (antes de
+/// los contornos) con `encode(&document(4))`, que entonces era
+/// `full_document()`: lo de v3 con la ficha usando punto más alto y planta.
+const V4_FIXTURE: &[u8] = include_bytes!("../../../tests/fixtures/v4-completo.lum");
+
+#[test]
+fn real_v4_file_opens_and_saves_back_identically() {
+    use crate::domain::Landmark;
+    assert_eq!(declared_version(V4_FIXTURE), 4);
+    let doc = decode(V4_FIXTURE).unwrap();
+    let [a, b] = doc.images() else {
+        panic!("se esperaban dos imágenes");
+    };
+    assert_eq!((a.name(), a.width(), a.height()), ("Heroína", 1920, 1080));
+    assert_eq!(a.references().len(), 3);
+    assert_eq!(a.custom_units().len(), 1);
+    let kinds: Vec<ToolKind> = a.measurements().iter().map(|m| m.shape().kind()).collect();
+    assert_eq!(
+        kinds,
+        [
+            ToolKind::Distance,
+            ToolKind::Polyline,
+            ToolKind::Angle,
+            ToolKind::Height,
+            ToolKind::Width,
+            ToolKind::Rectangle,
+            ToolKind::HeadRuler,
+            ToolKind::Sheet,
+            ToolKind::Ratio,
+        ]
+    );
+    let Shape::Sheet(s) = a.measurements()[7].shape() else {
+        unreachable!()
+    };
+    assert_eq!(s.point(Landmark::Top), Some(p(49.75, -40.5)));
+    assert_eq!(s.base(), p(51.875, 790.125));
+    assert_eq!(
+        (b.name(), b.display_unit()),
+        ("Espada", Unit::Length(LengthUnit::Inch))
+    );
+    // Es el documento que se construye hoy sin contornos, y al volver a
+    // guardarlo sale idéntico byte a byte (sigue siendo v4).
+    assert_eq!(doc, document(4));
+    assert_eq!(encode(&doc), V4_FIXTURE);
+}
+
+/// Registro de contorno hecho a mano: dos puntos, zona, bandera e id, con
+/// longitud declarada `len`.
+fn girth_record(coords: &[f64], zone: u8, flag: u8, id: u64, len: u32) -> Vec<u8> {
+    let mut payload = points(coords);
+    payload.push(zone);
+    payload.push(flag);
+    payload.extend_from_slice(&id.to_le_bytes());
+    measurement_record(8, len, &payload)
+}
+
+#[test]
+fn girth_round_trips_in_v5() {
+    use crate::domain::GirthZone;
+    let doc = full_document();
+    let bytes = encode(&doc);
+    assert_eq!(declared_version(&bytes), 5);
+    let back = decode(&bytes).unwrap();
+    assert_eq!(back, doc);
+    let img = &back.images()[0];
+    let girths: Vec<_> = img
+        .measurements()
+        .iter()
+        .filter_map(|m| match m.shape() {
+            Shape::Girth(g) => Some(g.clone()),
+            _ => None,
+        })
+        .collect();
+    let [linked, assumed] = &girths[..] else {
+        panic!("se esperaban dos contornos");
+    };
+    assert_eq!(linked.zone(), GirthZone::Hip);
+    assert_eq!(linked.depth(), Some(img.measurements()[0].id()));
+    assert_eq!(linked.points(), &[p(7.5, 300.25), p(96.0, 301.0)]);
+    assert_eq!((assumed.zone(), assumed.depth()), (GirthZone::Bust, None));
+    assert_eq!(encode(&back), bytes);
+
+    // Hechos a mano: cada zona, con y sin enlace.
+    for (code, zone) in [
+        (0, GirthZone::Bust),
+        (1, GirthZone::Waist),
+        (2, GirthZone::Hip),
+        (3, GirthZone::Limb),
+    ] {
+        for (flag, id, depth) in [(0, 0, None), (1, 42, Some(42))] {
+            let rec = girth_record(&[0.0, 0.0, 30.0, 0.0], code, flag, id, 42);
+            let doc = decode(&one_image_v(5, &rec, 1, 2)).unwrap();
+            let Shape::Girth(g) = doc.images()[0].measurements()[0].shape() else {
+                panic!("se esperaba un contorno");
+            };
+            assert_eq!(g.zone(), zone);
+            assert_eq!(g.depth().map(|d| d.raw()), depth);
+            assert_eq!(g.width_px(), 30.0);
+        }
+    }
+}
+
+#[test]
+fn malformed_girth_records_are_typed_errors() {
+    let v5 = |rec: &[u8]| decode(&one_image_v(5, rec, 1, 2));
+    let coords = [0.0, 0.0, 30.0, 0.0];
+    assert!(v5(&girth_record(&coords, 1, 0, 0, 42)).is_ok());
+    // Zona desconocida.
+    for zone in [4, 200, 255] {
+        assert!(matches!(
+            v5(&girth_record(&coords, zone, 0, 0, 42)),
+            Err(LumError::UnsupportedFeature(_))
+        ));
+    }
+    // Bandera desconocida o id sin bandera.
+    for (flag, id) in [(2, 0), (255, 7), (0, 7)] {
+        assert!(matches!(
+            v5(&girth_record(&coords, 1, flag, id, 42)),
+            Err(LumError::Corrupt(_))
+        ));
+    }
+    // Longitud incoherente (más o menos de lo que ocupa la carga).
+    for len in [0, 34, 41, 43, 50] {
+        let r = v5(&girth_record(&coords, 1, 0, 0, len));
+        assert!(
+            matches!(r, Err(LumError::Corrupt(_) | LumError::Truncated)),
+            "{len}: {r:?}"
+        );
+    }
+    // Punto no válido.
+    assert!(matches!(
+        v5(&girth_record(&[f64::NAN, 0.0, 30.0, 0.0], 1, 0, 0, 42)),
+        Err(LumError::Invalid(DomainError::InvalidPoint))
+    ));
+    // Puntos coincidentes: se abre (como al arrastrar) y la lectura lo dice.
+    let doc = v5(&girth_record(&[5.0, 5.0, 5.0, 5.0], 1, 0, 0, 42)).unwrap();
+    let img = &doc.images()[0];
+    assert_eq!(
+        doc.evaluate(img.id(), img.measurements()[0].id()),
+        Err(DomainError::DegenerateGirth)
+    );
+    // Un archivo que se declara anterior a v5 no puede traer contornos.
+    for version in 1..=4 {
+        assert!(matches!(
+            decode(&one_image_v(
+                version,
+                &girth_record(&coords, 1, 0, 0, 42),
+                1,
+                2
+            )),
+            Err(LumError::UnsupportedFeature(_))
+        ));
+    }
+}
+
+/// Un contorno enlazado con una medida que ya no existe se guarda y se
+/// reabre (como una proporción): queda pendiente hasta que se deshaga.
+#[test]
+fn girth_with_dangling_depth_round_trips() {
+    let mut ed = Editor::new();
+    let img = ed.add_image("a", vec![1u8], 100, 100).unwrap();
+    let d = ed
+        .add_measurement(
+            img,
+            Shape::from_points(ToolKind::Distance, vec![p(0.0, 0.0), p(0.0, 20.0)]).unwrap(),
+        )
+        .unwrap();
+    let g = ed
+        .add_measurement(
+            img,
+            Shape::from_points(ToolKind::Girth, vec![p(0.0, 0.0), p(30.0, 0.0)]).unwrap(),
+        )
+        .unwrap();
+    ed.set_girth_depth(img, g, Some(d)).unwrap();
+    ed.remove_measurement(img, d).unwrap();
+    let doc = ed.document().clone();
+    let back = decode(&encode(&doc)).unwrap();
+    assert_eq!(back, doc);
+    assert_eq!(back.evaluate(img, g), Err(DomainError::MissingReference(d)));
+    // Y a mano, con un id que nunca existió.
+    let rec = girth_record(&[0.0, 0.0, 30.0, 0.0], 2, 1, 77, 42);
+    let doc = decode(&one_image_v(5, &rec, 1, 2)).unwrap();
+    let img = &doc.images()[0];
+    assert_eq!(
+        doc.evaluate(img.id(), img.measurements()[0].id()),
+        Err(DomainError::MissingReference(
+            crate::domain::MeasurementId::from_raw(77)
+        ))
+    );
 }
