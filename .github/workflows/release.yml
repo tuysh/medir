@@ -22,11 +22,11 @@ env:
 jobs:
   version:
     name: Versión
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
-      - uses: useblacksmith/checkout@v1
+      - uses: actions/checkout@v7
 
       # Una sola fuente: [workspace.package] version. Con etiqueta, deben coincidir.
       - name: Leer y comprobar la versión
@@ -40,9 +40,9 @@ jobs:
   appimage:
     name: Linux (AppImage)
     needs: version
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     steps:
-      - uses: useblacksmith/checkout@v1
+      - uses: actions/checkout@v7
 
       - name: Dependencias de sistema
         run: |
@@ -91,7 +91,7 @@ jobs:
   windows:
     name: Windows (zip)
     needs: version
-    runs-on: blacksmith-4vcpu-windows-2025
+    runs-on: windows-latest
     defaults:
       run:
         shell: msys2 {0}
@@ -161,7 +161,7 @@ jobs:
     name: Publicar release
     if: github.ref_type == 'tag'
     needs: [appimage, windows]
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
       actions: read
