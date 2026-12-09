@@ -19,8 +19,9 @@ fn full_document() -> Document {
 
 /// Documento con todas las variantes que caben en la versión `version` del
 /// formato: v1 sin regla de cabezas ni ficha, v2 con regla y sin ficha, v3
-/// con las dos. Con 1 y 2 reproduce exactamente lo que escribía la app
-/// publicada de cada versión (ver los archivos de `tests/fixtures`).
+/// con las dos, v4 con la ficha usando además punto más alto y planta. Con
+/// 1, 2 y 3 reproduce exactamente lo que escribía la app publicada de cada
+/// versión (ver los archivos de `tests/fixtures`).
 fn document(version: u16) -> Document {
     let mut ed = Editor::new();
     ed.set_marking_error(2.25).unwrap();
@@ -74,7 +75,12 @@ fn document(version: u16) -> Document {
             ToolKind::HeadRuler if version < 2 => continue,
             ToolKind::Sheet if version < 3 => continue,
             ToolKind::Sheet => {
-                ids.push(ed.add_measurement(a, sample_sheet()).unwrap());
+                let sheet = if version < 4 {
+                    sample_sheet()
+                } else {
+                    sample_sheet_with_extras()
+                };
+                ids.push(ed.add_measurement(a, sheet).unwrap());
                 continue;
             }
             ToolKind::Angle => vec![p(10.0, 0.0), p(0.0, 0.0), p(0.0, 10.0)],
@@ -107,6 +113,23 @@ fn sample_sheet() -> Shape {
         (Wrist, p(95.0, 421.0)),
         (Crotch, p(51.0, 402.5)),
         (Knee, p(60.0, 601.0)),
+    ])
+    .unwrap()
+}
+
+/// [`sample_sheet`] con punto más alto y planta (necesita v4).
+fn sample_sheet_with_extras() -> Shape {
+    use crate::domain::Landmark::*;
+    Shape::sheet(&[
+        (Crown, p(50.5, 3.25)),
+        (Ground, p(52.0, 803.75)),
+        (Chin, p(50.0, 104.5)),
+        (ShoulderB, p(91.125, 150.0)),
+        (Wrist, p(95.0, 421.0)),
+        (Crotch, p(51.0, 402.5)),
+        (Knee, p(60.0, 601.0)),
+        (Top, p(49.75, -40.5)),
+        (Sole, p(51.875, 790.125)),
     ])
     .unwrap()
 }
@@ -344,14 +367,16 @@ fn declared_version(bytes: &[u8]) -> u16 {
 
 /// Se escribe la menor versión que representa el documento: v1 sin reglas
 /// de cabezas ni fichas (lo abren las versiones anteriores de la app), v2
-/// con alguna regla, v3 con alguna ficha.
+/// con alguna regla, v3 con alguna ficha, v4 si alguna ficha usa el punto
+/// más alto o la planta.
 #[test]
 fn writes_the_minimum_version() {
-    assert_eq!(FORMAT_VERSION, 3);
+    assert_eq!(FORMAT_VERSION, 4);
     assert_eq!(declared_version(&encode(&Document::new())), 1);
     assert_eq!(declared_version(&encode(&document(1))), 1);
     assert_eq!(declared_version(&encode(&document(2))), 2);
-    assert_eq!(declared_version(&encode(&full_document())), 3);
+    assert_eq!(declared_version(&encode(&document(3))), 3);
+    assert_eq!(declared_version(&encode(&full_document())), 4);
     // Borrar la única regla vuelve a v1.
     let mut ed = Editor::new();
     let img = ed.add_image("a", vec![1], 10, 10).unwrap();
@@ -368,8 +393,27 @@ fn writes_the_minimum_version() {
     ed.remove_measurement(img, id).unwrap();
     assert_eq!(declared_version(&encode(ed.document())), 1);
     // Solo una ficha, sin regla: v3.
-    ed.add_measurement(img, sample_sheet()).unwrap();
+    let sheet = ed.add_measurement(img, sample_sheet()).unwrap();
     assert_eq!(declared_version(&encode(ed.document())), 3);
+
+    // La versión depende de los puntos de la ficha: con punto más alto o
+    // planta, v4; al quitarlos (o la ficha) vuelve a v3 (o a v1).
+    use crate::domain::Landmark::{Crown, Ground, Sole, Top};
+    let base = [(Crown, p(0.0, 0.0)), (Ground, p(0.0, 9.0))];
+    for extra in [(Top, p(0.0, -1.0)), (Sole, p(0.0, 8.0))] {
+        let with = Shape::sheet(&[base[0], base[1], extra]).unwrap();
+        ed.set_shape(img, sheet, with).unwrap();
+        assert_eq!(declared_version(&encode(ed.document())), 4, "{extra:?}");
+        ed.set_shape(img, sheet, Shape::sheet(&base).unwrap())
+            .unwrap();
+        assert_eq!(declared_version(&encode(ed.document())), 3);
+    }
+    let v4 = ed.add_measurement(img, sample_sheet_with_extras()).unwrap();
+    assert_eq!(declared_version(&encode(ed.document())), 4);
+    ed.remove_measurement(img, v4).unwrap();
+    assert_eq!(declared_version(&encode(ed.document())), 3);
+    ed.remove_measurement(img, sheet).unwrap();
+    assert_eq!(declared_version(&encode(ed.document())), 1);
 }
 
 #[test]
@@ -539,7 +583,7 @@ fn real_v2_file_opens_and_saves_back_identically() {
 
 #[test]
 fn sheet_round_trips_in_v3() {
-    let doc = full_document();
+    let doc = document(3);
     let bytes = encode(&doc);
     assert_eq!(declared_version(&bytes), 3);
     let back = decode(&bytes).unwrap();
@@ -566,6 +610,130 @@ fn sheet_round_trips_in_v3() {
     assert_eq!(shape.points(), &[p(0.0, 0.0), p(0.0, 200.0)]);
 }
 
+#[test]
+fn sheet_with_extras_round_trips_in_v4() {
+    use crate::domain::Landmark;
+    let doc = full_document();
+    let bytes = encode(&doc);
+    assert_eq!(declared_version(&bytes), 4);
+    let back = decode(&bytes).unwrap();
+    assert_eq!(back, doc);
+    let img = &back.images()[0];
+    let m = img
+        .measurements()
+        .iter()
+        .find(|m| m.shape().kind() == ToolKind::Sheet)
+        .unwrap();
+    assert_eq!(m.shape(), &sample_sheet_with_extras());
+    let Shape::Sheet(sheet) = m.shape() else {
+        unreachable!()
+    };
+    assert_eq!(sheet.point(Landmark::Top), Some(p(49.75, -40.5)));
+    assert_eq!(sheet.base(), p(51.875, 790.125));
+    assert_eq!(
+        back.evaluate(img.id(), m.id()),
+        doc.evaluate(img.id(), m.id())
+    );
+    assert_eq!(encode(&back), bytes);
+
+    // Registro hecho a mano: coronilla, suelo, punto más alto y planta
+    // (bits 0, 1, 10, 11), puntos en orden de bit.
+    let mask = 0b1100_0000_0011;
+    let coords = [0.0, 0.0, 0.0, 210.0, 0.0, -15.0, 0.0, 200.0];
+    let doc = decode(&one_image_v(4, &sheet_record(mask, &coords, 66), 1, 2)).unwrap();
+    let Shape::Sheet(sheet) = doc.images()[0].measurements()[0].shape() else {
+        panic!("se esperaba una ficha");
+    };
+    assert_eq!(sheet.mask(), mask);
+    assert_eq!(sheet.point(Landmark::Top), Some(p(0.0, -15.0)));
+    assert_eq!(sheet.point(Landmark::Sole), Some(p(0.0, 200.0)));
+    assert_eq!(sheet.ground(), p(0.0, 210.0));
+    // La ficha de v3 también se lee en un archivo v4.
+    let rec = sheet_record(0b11, &[0.0, 0.0, 0.0, 200.0], 34);
+    assert!(decode(&one_image_v(4, &rec, 1, 2)).is_ok());
+}
+
+/// Un lector v3 no entiende los puntos de v4: un archivo que se declara v3
+/// (o anterior) y los usa está mal formado.
+#[test]
+fn v3_file_with_v4_landmarks_is_rejected() {
+    let only_top = sheet_record(0b0100_0000_0011, &[0.0, 0.0, 0.0, 200.0, 0.0, -5.0], 50);
+    let only_sole = sheet_record(0b1000_0000_0011, &[0.0, 0.0, 0.0, 200.0, 0.0, 190.0], 50);
+    for rec in [&only_top, &only_sole] {
+        assert!(matches!(
+            decode(&one_image_v(3, rec, 1, 2)),
+            Err(LumError::UnsupportedFeature(_))
+        ));
+        for version in [1, 2] {
+            assert!(matches!(
+                decode(&one_image_v(version, rec, 1, 2)),
+                Err(LumError::UnsupportedFeature(_))
+            ));
+        }
+        assert!(decode(&one_image_v(4, rec, 1, 2)).is_ok());
+    }
+}
+
+/// Archivo v3 auténtico, escrito por la versión publicada (commit 680b80f)
+/// con `encode(&full_document())` de entonces: lo de v2 más una ficha.
+const V3_FIXTURE: &[u8] = include_bytes!("../../../tests/fixtures/v3-completo.lum");
+
+#[test]
+fn real_v3_file_opens_and_saves_back_identically() {
+    use crate::domain::Landmark;
+    assert_eq!(declared_version(V3_FIXTURE), 3);
+    let doc = decode(V3_FIXTURE).unwrap();
+    let [a, b] = doc.images() else {
+        panic!("se esperaban dos imágenes");
+    };
+    assert_eq!((a.name(), a.width(), a.height()), ("Heroína", 1920, 1080));
+    assert_eq!(a.references().len(), 3);
+    assert_eq!(a.custom_units().len(), 1);
+    let kinds: Vec<ToolKind> = a.measurements().iter().map(|m| m.shape().kind()).collect();
+    assert_eq!(
+        kinds,
+        [
+            ToolKind::Distance,
+            ToolKind::Polyline,
+            ToolKind::Angle,
+            ToolKind::Height,
+            ToolKind::Width,
+            ToolKind::Rectangle,
+            ToolKind::HeadRuler,
+            ToolKind::Sheet,
+            ToolKind::Ratio,
+        ]
+    );
+    let sheet = &a.measurements()[7];
+    assert_eq!(sheet.name(), "Ficha 1");
+    let Shape::Sheet(s) = sheet.shape() else {
+        unreachable!()
+    };
+    assert_eq!(
+        s.landmarks().collect::<Vec<_>>(),
+        [
+            Landmark::Crown,
+            Landmark::Ground,
+            Landmark::Chin,
+            Landmark::ShoulderB,
+            Landmark::Wrist,
+            Landmark::Crotch,
+            Landmark::Knee,
+        ]
+    );
+    assert_eq!(s.crown(), p(50.5, 3.25));
+    assert_eq!(s.base(), p(52.0, 803.75));
+    assert_eq!(
+        (b.name(), b.display_unit()),
+        ("Espada", Unit::Length(LengthUnit::Inch))
+    );
+
+    // Es el mismo documento que se construye hoy sin los puntos de v4, y al
+    // volver a guardarlo sale idéntico byte a byte (sigue siendo v3).
+    assert_eq!(doc, document(3));
+    assert_eq!(encode(&doc), V3_FIXTURE);
+}
+
 /// Registro de ficha: máscara + carga, con longitud declarada `len`.
 fn sheet_record(mask: u16, coords: &[f64], len: u32) -> Vec<u8> {
     let mut payload = mask.to_le_bytes().to_vec();
@@ -587,11 +755,27 @@ fn malformed_sheet_records_are_typed_errors() {
     };
     assert_eq!(sheet.point(Landmark::Knee), Some(p(0.0, 150.0)));
 
-    // Bit desconocido.
+    // Bit desconocido para v3 (el 10 es de v4) o para toda versión (del 12
+    // en adelante).
     let unknown = sheet_record(mask | 1 << 10, &coords, 50);
     assert!(matches!(v3(&unknown), Err(LumError::UnsupportedFeature(_))));
-    let unknown = sheet_record(0x8003, &[0.0, 0.0, 0.0, 200.0, 0.0, 1.0], 50);
-    assert!(matches!(v3(&unknown), Err(LumError::UnsupportedFeature(_))));
+    let v4 = |rec: &[u8]| decode(&one_image_v(4, rec, 1, 2));
+    for bit in [12, 13, 15] {
+        let unknown = sheet_record(0b11 | 1 << bit, &[0.0, 0.0, 0.0, 200.0, 0.0, 1.0], 50);
+        assert!(matches!(v3(&unknown), Err(LumError::UnsupportedFeature(_))));
+        assert!(matches!(v4(&unknown), Err(LumError::UnsupportedFeature(_))));
+    }
+    // En v4, con los puntos nuevos y longitud incoherente: dañado.
+    let v4_mask = 0b1100_0000_0011;
+    let v4_coords = [0.0, 0.0, 0.0, 210.0, 0.0, -15.0, 0.0, 200.0];
+    assert!(matches!(
+        v4(&sheet_record(v4_mask, &v4_coords, 50)),
+        Err(LumError::Corrupt(_))
+    ));
+    assert!(v4(&sheet_record(v4_mask, &v4_coords[..6], 66)).is_err());
+    // Planta en la coronilla: eje degenerado, se abre como al arrastrar.
+    let degenerate = [0.0, 0.0, 0.0, 210.0, 0.0, -15.0, 0.0, 0.0];
+    assert!(v4(&sheet_record(v4_mask, &degenerate, 66)).is_ok());
     // Falta un obligatorio.
     let no_ground = sheet_record(0b10_0000_0001, &[0.0, 0.0, 0.0, 150.0], 34);
     assert!(matches!(

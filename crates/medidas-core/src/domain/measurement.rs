@@ -51,7 +51,7 @@ impl Measurement {
 /// su margen. Toma prestados los símbolos del documento: se calcula, se
 /// muestra y se descarta.
 ///
-/// La variante de la ficha es mucho mayor que las demás (catorce valores).
+/// La variante de la ficha es mucho mayor que las demás (diecisiete valores).
 /// Se acepta: una lectura vive en la pila mientras se muestra y se
 /// descarta; meterla en una `Box` costaría una asignación por evaluación
 /// (cada fotograma de un arrastre) y quitaría `Copy`.
@@ -88,25 +88,34 @@ pub enum Reading<'a> {
 /// da todas las filas en orden de presentación con su etiqueta.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SheetReading<'a> {
+    /// Estatura del cuerpo: de la coronilla a la planta del pie (al suelo
+    /// si no se marcó la planta), sin extras.
     pub stature: Quantity<'a>,
+    /// Del punto más alto (pelo, cuernos, sombrero) al suelo: estatura más
+    /// los extras válidos. `None` si no hay ningún extra.
+    pub total_height: Option<Quantity<'a>>,
+    /// Lo que el punto más alto sobresale por encima de la coronilla.
+    pub top_extra: Option<Quantity<'a>>,
+    /// Lo que añade el calzado: de la planta del pie al suelo.
+    pub bottom_extra: Option<Quantity<'a>>,
     /// Alto de la cabeza (coronilla→mentón, sobre el eje).
     pub head: Option<Quantity<'a>>,
     /// Estatura en cabezas.
     pub heads: Option<Estimate>,
     pub shoulder_width: Option<Quantity<'a>>,
-    /// Del nivel de los hombros al suelo.
+    /// Del nivel de los hombros a la base (planta o suelo).
     pub shoulder_height: Option<Quantity<'a>>,
-    /// De la cintura al suelo.
+    /// De la cintura a la base (planta o suelo).
     pub waist_height: Option<Quantity<'a>>,
     /// Del nivel de los hombros a la entrepierna.
     pub torso: Option<Quantity<'a>>,
     /// Hombro→codo→muñeca.
     pub arm: Option<Quantity<'a>>,
-    /// De la entrepierna al suelo.
+    /// De la entrepierna a la base (planta o suelo).
     pub leg: Option<Quantity<'a>>,
     /// De la entrepierna a la rodilla.
     pub thigh: Option<Quantity<'a>>,
-    /// De la rodilla al suelo.
+    /// De la rodilla a la base (planta o suelo).
     pub shin: Option<Quantity<'a>>,
     /// Pierna / estatura.
     pub leg_ratio: Option<Estimate>,
@@ -116,7 +125,7 @@ pub struct SheetReading<'a> {
     pub shoulders_in_heads: Option<Estimate>,
 }
 
-const SHEET_ROWS: usize = 14;
+const SHEET_ROWS: usize = 17;
 
 /// Valor de una fila de la ficha: longitud (`172 cm ± 3`) o número
 /// adimensional (`0,48 ± 0,01`). Se formatea con `Display`.
@@ -148,6 +157,9 @@ impl<'a> SheetReading<'a> {
         let num = |e: Option<Estimate>| e.map(SheetValue::Number);
         [
             ("Estatura", Some(SheetValue::Length(self.stature))),
+            ("Altura total", len(self.total_height)),
+            ("Extra de arriba", len(self.top_extra)),
+            ("Extra de abajo", len(self.bottom_extra)),
             ("Cabeza", len(self.head)),
             ("Cabezas", num(self.heads)),
             ("Altura de hombros", len(self.shoulder_height)),
@@ -172,6 +184,9 @@ impl<'a> SheetReading<'a> {
     ) -> Self {
         Self {
             stature: length(raw.stature),
+            total_height: raw.total_height.map(&length),
+            top_extra: raw.top_extra.map(&length),
+            bottom_extra: raw.bottom_extra.map(&length),
             head: raw.head.map(&length),
             heads: raw.heads,
             shoulder_width: raw.shoulder_width.map(&length),
@@ -191,7 +206,8 @@ impl<'a> SheetReading<'a> {
 
 /// Formatos: `172 cm ± 4`, `90,0° ± 1,1`, `30 cm × 40 cm · 1200 cm²`,
 /// `7,2 cabezas ± 0,2 · 165 cm ± 3`, `0,482 ± 0,006`; la ficha,
-/// `172 cm ± 3 · 7,2 cabezas ± 0,2` (solo la estatura si no hay cabezas).
+/// `158 cm ± 3 · total 172 cm ± 3 · 6,8 cabezas ± 0,2` (la altura total
+/// solo si la hay; las cabezas, solo si las hay).
 impl fmt::Display for Reading<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -208,6 +224,9 @@ impl fmt::Display for Reading<'_> {
             }
             Reading::Sheet(s) => {
                 s.stature.fmt(f)?;
+                if let Some(total) = s.total_height {
+                    write!(f, " · total {total}")?;
+                }
                 if let Some(heads) = s.heads {
                     f.write_str(" · ")?;
                     write_estimate(f, heads.value, heads.margin, " cabezas")?;
@@ -258,6 +277,9 @@ mod tests {
         };
         let mut s = SheetReading {
             stature: cm(172.3, 3.0),
+            total_height: None,
+            top_extra: None,
+            bottom_extra: None,
             head: Some(cm(23.9, 0.5)),
             heads: Some(Estimate::new(7.21, 0.2)),
             shoulder_width: None,
@@ -279,13 +301,8 @@ mod tests {
         let rows = s.rows();
         assert_eq!(rows[0].0, "Estatura");
         assert_eq!(rows[0].1.unwrap().to_string(), "172 cm ± 3");
-        assert_eq!(
-            rows[2],
-            (
-                "Cabezas",
-                Some(SheetValue::Number(Estimate::new(7.21, 0.2)))
-            )
-        );
+        let heads = rows.iter().find(|(l, _)| *l == "Cabezas").unwrap();
+        assert_eq!(heads.1, Some(SheetValue::Number(Estimate::new(7.21, 0.2))));
         let leg = rows.iter().find(|(l, _)| *l == "Pierna").unwrap();
         assert_eq!(leg.1, Some(SheetValue::Length(cm(81.0, 2.0))));
         let ratio = rows
@@ -296,5 +313,66 @@ mod tests {
         assert_eq!(rows.iter().filter(|(_, v)| v.is_some()).count(), 5);
         s.heads = None;
         assert_eq!(Reading::Sheet(s).to_string(), "172 cm ± 3");
+    }
+
+    #[test]
+    fn sheet_with_extras_display_and_rows() {
+        let cm = |value, margin| Quantity {
+            value,
+            margin,
+            unit: Unit::Length(LengthUnit::Centimeter),
+            symbol: "cm",
+            dimension: Dimension::Length,
+        };
+        let mut s = SheetReading {
+            stature: cm(158.2, 3.0),
+            total_height: Some(cm(171.6, 3.0)),
+            top_extra: Some(cm(9.0, 1.0)),
+            bottom_extra: Some(cm(4.4, 1.0)),
+            head: Some(cm(23.3, 0.5)),
+            heads: Some(Estimate::new(6.79, 0.2)),
+            shoulder_width: None,
+            shoulder_height: None,
+            waist_height: None,
+            torso: None,
+            arm: None,
+            leg: None,
+            thigh: None,
+            shin: None,
+            leg_ratio: None,
+            arm_ratio: None,
+            shoulders_in_heads: None,
+        };
+        assert_eq!(
+            Reading::Sheet(s).to_string(),
+            "158 cm ± 3 · total 172 cm ± 3 · 6,8 cabezas ± 0,2"
+        );
+        let rows = s.rows();
+        assert_eq!(SheetReading::ROWS, 17);
+        let labels: Vec<&str> = rows.iter().map(|(l, _)| *l).collect();
+        assert_eq!(
+            labels[..5],
+            [
+                "Estatura",
+                "Altura total",
+                "Extra de arriba",
+                "Extra de abajo",
+                "Cabeza"
+            ]
+        );
+        assert_eq!(rows[1].1, Some(SheetValue::Length(cm(171.6, 3.0))));
+        assert_eq!(rows[2].1, Some(SheetValue::Length(cm(9.0, 1.0))));
+        assert_eq!(rows[3].1, Some(SheetValue::Length(cm(4.4, 1.0))));
+        // Etiquetas únicas.
+        let mut sorted = labels.clone();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(sorted.len(), SheetReading::ROWS);
+        // Sin cabezas: solo estatura y total.
+        s.heads = None;
+        assert_eq!(
+            Reading::Sheet(s).to_string(),
+            "158 cm ± 3 · total 172 cm ± 3"
+        );
     }
 }

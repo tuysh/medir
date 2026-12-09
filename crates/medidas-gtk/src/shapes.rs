@@ -107,15 +107,23 @@ fn head_ruler_outline(r: &HeadRuler) -> Vec<Stroke> {
     out
 }
 
-/// Ficha del personaje: eje coronilla→suelo con marcas en los extremos;
-/// por cada nivel presente (mentón, hombros, cintura, entrepierna, rodilla)
+/// Holgura (px) para que un extra justo sobre la coronilla o la planta no
+/// cuente como mal colocado.
+const EXTRA_SLACK: f64 = 1e-6;
+
+/// Ficha del personaje: eje del cuerpo (coronilla→base, `Sheet::base`: la
+/// planta si está y si no el suelo) con marcas en los extremos; con el punto
+/// más alto, prolongación desde la coronilla hasta su proyección y, con la
+/// planta, prolongación desde ella hasta la proyección del suelo (cada una
+/// con su marca, y su guía si el punto no cae sobre el eje; una extra mal
+/// colocada solo lleva la guía); por cada nivel presente (mentón, hombros, cintura, entrepierna, rodilla)
 /// una marca perpendicular en la proyección del punto sobre el eje y, si el
 /// punto no cae sobre él, una guía hasta esa proyección; segmento
 /// hombro–hombro y camino del brazo (el del «otro hombro»).
 fn sheet_outline(s: &Sheet) -> Vec<Stroke> {
-    let (crown, ground) = (s.crown(), s.ground());
-    let mut out = vec![Stroke::main(vec![crown, ground])];
-    let (dx, dy) = (ground.x - crown.x, ground.y - crown.y);
+    let (crown, base) = (s.crown(), s.base());
+    let mut out = vec![Stroke::main(vec![crown, base])];
+    let (dx, dy) = (base.x - crown.x, base.y - crown.y);
     let len = dx.hypot(dy);
     let axis = (len > 1e-9).then(|| (dx / len, dy / len));
     let at = |l: Landmark| s.point(l);
@@ -145,7 +153,32 @@ fn sheet_outline(s: &Sheet) -> Vec<Stroke> {
     };
 
     level(&mut out, crown, false);
-    level(&mut out, ground, false);
+    level(&mut out, base, false);
+    if let Some((ux, uy)) = axis {
+        // Distancia de `p` a lo largo del eje desde la coronilla.
+        let along = |p: Point| (p.x - crown.x) * ux + (p.y - crown.y) * uy;
+        let foot_of = |p: Point| {
+            let t = along(p);
+            Point::new(crown.x + ux * t, crown.y + uy * t)
+        };
+        let extra = |out: &mut Vec<Stroke>, from: Point, p: Point, ok: bool| {
+            let foot = foot_of(p);
+            if ok {
+                out.push(Stroke::main(vec![from, foot]));
+                level(out, p, false);
+            }
+            if p.distance_to(foot) > 0.5 {
+                out.push(Stroke::guide(vec![p, foot]));
+            }
+        };
+        if let Some(top) = at(Landmark::Top) {
+            extra(&mut out, crown, top, along(top) <= EXTRA_SLACK);
+        }
+        if s.has(Landmark::Sole) {
+            let ground = s.ground();
+            extra(&mut out, base, ground, along(ground) >= len - EXTRA_SLACK);
+        }
+    }
     if let Some(chin) = at(Landmark::Chin) {
         level(&mut out, chin, true);
     }
@@ -191,12 +224,30 @@ pub fn label_anchor(shape: &Shape) -> Option<Point> {
         // La etiqueta se dibuja por encima del ancla: en la coronilla queda
         // sobre la cabeza y no tapa el esqueleto.
         Shape::HeadRuler(r) => Some(r.crown()),
-        Shape::Sheet(s) => Some(s.crown()),
+        Shape::Sheet(s) => Some(sheet_label_anchor(s)),
         Shape::Rectangle(r) => {
             let [a, b] = [r.points()[0], r.points()[1]];
             Some(Point::new((a.x + b.x) / 2.0, a.y.min(b.y)))
         }
         Shape::Ratio(_) => None,
+    }
+}
+
+/// El punto más alto de la figura: el punto más alto marcado si está por
+/// encima de la coronilla, si no la coronilla.
+fn sheet_label_anchor(s: &Sheet) -> Point {
+    let crown = s.crown();
+    let base = s.base();
+    let (dx, dy) = (base.x - crown.x, base.y - crown.y);
+    let len = dx.hypot(dy);
+    match s.point(Landmark::Top) {
+        Some(top)
+            if len > 1e-9
+                && ((top.x - crown.x) * dx + (top.y - crown.y) * dy) / len <= EXTRA_SLACK =>
+        {
+            top
+        }
+        _ => crown,
     }
 }
 
@@ -539,5 +590,111 @@ mod sheet_tests {
         // Eje, segmento de hombros y brazo; sin marcas ni guías.
         assert_eq!(o.len(), 3);
         assert!(guides(&o).is_empty());
+    }
+
+    const C: (Landmark, f64, f64) = (Landmark::Crown, 100.0, 50.0);
+    const G: (Landmark, f64, f64) = (Landmark::Ground, 100.0, 300.0);
+
+    #[test]
+    fn both_extras_extend_the_axis_to_top_and_ground() {
+        let s = sheet(&[
+            C,
+            G,
+            (Landmark::Top, 100.0, 20.0),
+            (Landmark::Sole, 100.0, 250.0),
+        ]);
+        let o = outline(&s);
+        assert!(guides(&o).is_empty());
+        assert_eq!(o.len(), 7);
+        // El eje del cuerpo va de la coronilla a la planta.
+        assert_eq!(
+            o[0].points,
+            vec![Point::new(100.0, 50.0), Point::new(100.0, 250.0)]
+        );
+        assert_eq!(
+            o[3].points,
+            vec![Point::new(100.0, 50.0), Point::new(100.0, 20.0)]
+        );
+        assert!((o[4].points[0].y - 20.0).abs() < 1e-9);
+        assert_eq!(
+            o[5].points,
+            vec![Point::new(100.0, 250.0), Point::new(100.0, 300.0)]
+        );
+        assert!((o[6].points[0].y - 300.0).abs() < 1e-9);
+        // Etiqueta sobre el punto más alto.
+        assert_eq!(label_anchor(&s), Some(Point::new(100.0, 20.0)));
+    }
+
+    #[test]
+    fn only_top_extends_upwards_with_a_guide_when_off_axis() {
+        let s = sheet(&[C, G, (Landmark::Top, 120.0, 20.0)]);
+        let o = outline(&s);
+        assert_eq!(
+            o[0].points,
+            vec![Point::new(100.0, 50.0), Point::new(100.0, 300.0)]
+        );
+        assert_eq!(o.len(), 6);
+        assert_eq!(
+            o[3].points,
+            vec![Point::new(100.0, 50.0), Point::new(100.0, 20.0)]
+        );
+        let g = guides(&o);
+        assert_eq!(g.len(), 1);
+        assert_eq!(
+            g[0].points,
+            vec![Point::new(120.0, 20.0), Point::new(100.0, 20.0)]
+        );
+        assert_eq!(label_anchor(&s), Some(Point::new(120.0, 20.0)));
+    }
+
+    #[test]
+    fn only_sole_moves_the_axis_end_and_extends_to_the_ground() {
+        let s = sheet(&[C, G, (Landmark::Sole, 100.0, 250.0)]);
+        let o = outline(&s);
+        assert_eq!(
+            o[0].points,
+            vec![Point::new(100.0, 50.0), Point::new(100.0, 250.0)]
+        );
+        assert_eq!(o.len(), 5);
+        assert_eq!(
+            o[3].points,
+            vec![Point::new(100.0, 250.0), Point::new(100.0, 300.0)]
+        );
+        assert!(guides(&o).is_empty());
+        assert_eq!(label_anchor(&s), Some(Point::new(100.0, 50.0)));
+    }
+
+    #[test]
+    fn misplaced_extras_have_only_the_guide() {
+        // Punto más alto por debajo de la coronilla y suelo por encima de
+        // la planta, los dos fuera del eje.
+        let s = sheet(&[
+            C,
+            G,
+            (Landmark::Top, 110.0, 80.0),
+            (Landmark::Sole, 100.0, 250.0),
+        ]);
+        let o = outline(&s);
+        let g = guides(&o);
+        assert_eq!(g.len(), 1);
+        assert_eq!(
+            g[0].points,
+            vec![Point::new(110.0, 80.0), Point::new(100.0, 80.0)]
+        );
+        // Eje, marcas de coronilla y planta, guía y la prolongación del suelo.
+        assert_eq!(o.len(), 6);
+        assert_eq!(label_anchor(&s), Some(Point::new(100.0, 50.0)));
+
+        let s = sheet(&[
+            C,
+            (Landmark::Ground, 130.0, 200.0),
+            (Landmark::Sole, 100.0, 250.0),
+        ]);
+        let o = outline(&s);
+        assert_eq!(o.len(), 4);
+        assert_eq!(
+            guides(&o)[0].points,
+            vec![Point::new(130.0, 200.0), Point::new(100.0, 200.0)]
+        );
     }
 }

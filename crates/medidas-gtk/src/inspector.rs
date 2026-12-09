@@ -508,6 +508,8 @@ impl Ui {
         value_label.set_xalign(0.0);
         value_label.set_margin_start(8);
         value_label.set_wrap(true);
+        value_label.set_width_chars(1);
+        value_label.set_max_width_chars(20);
         value_label.add_css_class("dim-label");
         col.append(&value_label);
         row.append(&col);

@@ -24,7 +24,7 @@ use std::time::Duration;
 
 use gtk::glib;
 use gtk::prelude::*;
-use medidas_core::{ImageId, Shape, ToolKind};
+use medidas_core::{ImageId, Landmark, Shape, ToolKind};
 
 use crate::calibrate;
 use crate::canvas::Canvas;
@@ -688,7 +688,12 @@ fn hint_for(st: &State) -> String {
             }
         }
         Tool::Measure(ToolKind::Sheet) => match st.sheet.next() {
-            Some(l) => format!("Ficha · {} de 10: marca {}", st.sheet.position(), l.name()),
+            Some(l) => format!(
+                "Ficha · {} de {}: marca {}",
+                st.sheet.position(),
+                Landmark::GUIDE.len(),
+                l.name()
+            ),
             None => "Ficha: lista".to_owned(),
         },
         Tool::Measure(ToolKind::HeadRuler) => match st.pending.len() {

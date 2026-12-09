@@ -187,7 +187,6 @@ pub fn build(app: &gtk::Application) -> Rc<Ui> {
 
     let hint = gtk::Label::new(None);
     hint.add_css_class("hint");
-    hint.set_max_width_chars(48);
     hint.set_xalign(0.0);
     hint.set_can_target(false);
     // Barra del modo guiado de la ficha, junto al texto de ayuda.
@@ -206,41 +205,16 @@ pub fn build(app: &gtk::Application) -> Rc<Ui> {
     let guide_skip = guide_button("Saltar", "Salta este punto (S)");
     let guide_finish = guide_button("Terminar", "Crea la ficha con lo marcado (Intro)");
     // El texto de ayuda es hijo propio del overlay y nunca acepta clics;
-    // una sola línea con elipsis (alto fijo) y sin llegar a la barra de zoom
-    // (abajo a la derecha, ~220 px).
+    // una sola línea con elipsis (alto fijo). Su posición la fija
+    // `connect_get_child_position` (más abajo, cuando existe la barra de
+    // zoom) para que nunca la invada.
     hint.set_wrap(false);
     hint.set_ellipsize(pango::EllipsizeMode::End);
-    hint.set_halign(gtk::Align::Start);
-    hint.set_valign(gtk::Align::End);
-    hint.set_margin_bottom(HINT_MARGIN);
-    hint.set_margin_start(HINT_MARGIN);
-    hint.set_margin_end(230);
+    hint.set_max_width_chars(-1);
     overlay.add_overlay(&hint);
     // La fila de botones es otro hijo, justo encima del texto; solo los
     // botones (y su píldora) aceptan clics, el resto pasa al lienzo.
     overlay.add_overlay(&guide_root);
-    overlay.connect_get_child_position(glib::clone!(
-        #[weak]
-        guide_root,
-        #[weak]
-        hint,
-        #[upgrade_or]
-        None,
-        move |overlay, child| {
-            if child != guide_root.upcast_ref::<gtk::Widget>() {
-                return None;
-            }
-            let (_, bar) = guide_root.preferred_size();
-            let (_, text) = hint.preferred_size();
-            let y = overlay.height() - HINT_MARGIN - text.height() - 6 - bar.height();
-            Some(gtk::gdk::Rectangle::new(
-                HINT_MARGIN,
-                y.max(0),
-                bar.width(),
-                bar.height(),
-            ))
-        }
-    ));
 
     let toast_revealer = gtk::Revealer::new();
     toast_revealer.set_transition_type(gtk::RevealerTransitionType::SlideUp);
@@ -278,6 +252,49 @@ pub fn build(app: &gtk::Application) -> Rc<Ui> {
         zoombar.append(&b);
     }
     overlay.add_overlay(&zoombar);
+
+    // Texto de ayuda y fila del modo guiado: a la izquierda, abajo, con el
+    // ancho que deja libre la barra de zoom (su ancho real más márgenes y
+    // una separación); si no cabe, el texto se recorta con elipsis.
+    overlay.connect_get_child_position(glib::clone!(
+        #[weak]
+        guide_root,
+        #[weak]
+        hint,
+        #[weak]
+        zoombar,
+        #[upgrade_or]
+        None,
+        move |overlay, child| {
+            let is_hint = child == hint.upcast_ref::<gtk::Widget>();
+            let is_bar = child == guide_root.upcast_ref::<gtk::Widget>();
+            if !is_hint && !is_bar {
+                return None;
+            }
+            let (_, zoom) = zoombar.preferred_size();
+            let avail =
+                (overlay.width() - zoom.width() - 2 * HINT_MARGIN - 8 - HINT_MARGIN).max(40);
+            let (_, text) = hint.preferred_size();
+            let bottom = overlay.height() - HINT_MARGIN;
+            let (w, h, y) = if is_hint {
+                (
+                    text.width().min(avail),
+                    text.height(),
+                    bottom - text.height(),
+                )
+            } else {
+                // Por encima de la fila inferior entera (texto y barra de
+                // zoom): nunca comparte franja con ella. Ancho natural,
+                // nunca menos que el mínimo.
+                let (min, nat) = guide_root.preferred_size();
+                let top =
+                    (bottom - text.height()).min(overlay.height() - zoom.height() - HINT_MARGIN);
+                let w = nat.width().min(overlay.width() - 2 * HINT_MARGIN);
+                (w.max(min.width()), nat.height(), top - 6 - nat.height())
+            };
+            Some(gtk::gdk::Rectangle::new(HINT_MARGIN, y.max(0), w, h))
+        }
+    ));
 
     // ----- Paneles y composición -----
     let sidebar = Sidebar::new();
