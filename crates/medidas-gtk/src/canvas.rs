@@ -47,13 +47,33 @@ mod imp {
         /// cambian de tamaño. Si no, al crecer su contenido (otro tipo de
         /// referencia, el mensaje de error) GTK los cierra porque ya no
         /// caben en su superficie (`gtk_popover_native_layout`).
+        ///
+        /// Además, cada redistribución de la ventana hace que GTK pida un
+        /// movimiento sintético para reelegir qué hay bajo el puntero, que
+        /// no se atiende hasta el siguiente fotograma. Si ese fotograma no
+        /// llega hasta que el usuario mueve el ratón sobre el popover, en
+        /// X11 el movimiento pendiente se resuelve entonces contra la
+        /// ventana principal (solo mira su rectángulo, no qué superficie
+        /// está encima), el lienzo pasa a ser el destino del puntero y la
+        /// siguiente pulsación sobre un control del popover se pierde. Se
+        /// pide al reloj de fotogramas la fase en la que se atienden esos
+        /// movimientos (un fotograma normal no la incluye) para que se
+        /// resuelva ya, con el puntero todavía donde estaba.
         fn size_allocate(&self, _width: i32, _height: i32, _baseline: i32) {
-            let mut child = self.obj().first_child();
+            let obj = self.obj();
+            let mut flush = false;
+            let mut child = obj.first_child();
             while let Some(w) = child {
                 if let Some(popover) = w.downcast_ref::<gtk::Popover>() {
                     popover.present();
+                    flush |= popover.is_mapped();
                 }
                 child = w.next_sibling();
+            }
+            if flush {
+                if let Some(clock) = obj.frame_clock() {
+                    clock.request_phase(gtk::gdk::FrameClockPhase::FLUSH_EVENTS);
+                }
             }
         }
 

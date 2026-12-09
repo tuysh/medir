@@ -87,6 +87,8 @@ impl Inspector {
         let scale_warn = gtk::Label::new(None);
         scale_warn.set_wrap(true);
         scale_warn.set_xalign(0.0);
+        scale_warn.set_width_chars(1);
+        scale_warn.set_max_width_chars(30);
         scale_warn.add_css_class("warning-text");
         content.append(&scale_warn);
         let refs_list = gtk::ListBox::new();
@@ -464,6 +466,10 @@ impl Ui {
         label.set_wrap(true);
         label.set_xalign(0.0);
         label.set_hexpand(true);
+        // Un nombre largo (p. ej. del catálogo) parte línea en vez de
+        // ensanchar el panel.
+        label.set_width_chars(1);
+        label.set_max_width_chars(20);
         row.append(&label);
         let remove = icon_button(Icon::Close, "Quitar esta referencia");
         remove.add_css_class("flat");

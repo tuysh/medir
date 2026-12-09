@@ -131,14 +131,12 @@ pub fn show(ui: &Rc<Ui>, path: Vec<Point>, by_click: bool) {
     form.append(&length_row);
 
     let info = gtk::Label::new(None);
-    info.set_wrap(true);
-    info.set_xalign(0.0);
+    wrap_within_form(&info);
     info.add_css_class("dim-label");
     form.append(&info);
 
     let error = gtk::Label::new(None);
-    error.set_wrap(true);
-    error.set_xalign(0.0);
+    wrap_within_form(&error);
     error.add_css_class("error");
     error.set_visible(false);
     form.append(&error);
@@ -205,6 +203,9 @@ pub fn show(ui: &Rc<Ui>, path: Vec<Point>, by_click: bool) {
     {
         let update = update.clone();
         preset_drop.connect_selected_notify(move |_| update(false));
+    }
+    for drop in [&kind_drop, &preset_drop, &unit_drop] {
+        release_pointer_when_list_closes(drop);
     }
 
     // Aceptar.
@@ -419,6 +420,56 @@ pub fn show(ui: &Rc<Ui>, path: Vec<Point>, by_click: bool) {
         }
     ));
     popover.popup();
+}
+
+/// Rodeo para un fallo de GTK 4.14 con un desplegable dentro de un popover.
+///
+/// Al cerrarse la lista de un `DropDown` con el puntero encima, GTK sigue
+/// dando el puntero por dentro de ella. Si entonces el popover se recoloca
+/// (aquí, al cambiar los campos según lo elegido), GTK pide un movimiento
+/// sintético sobre esa lista ya oculta; cuando llega, la lista vuelve a ser
+/// el destino del puntero y la siguiente pulsación sobre otro control del
+/// popover que caiga dentro de su antiguo rectángulo se le entrega a ella y
+/// se pierde (había que pulsar dos veces).
+///
+/// Al cerrarse la lista, y antes del siguiente fotograma, se obliga a GTK a
+/// reelegir el destino del puntero (cambiar la sensibilidad lo hace) y se
+/// destruye la superficie de la lista, que se vuelve a crear al abrirla: sin
+/// superficie no puede recibir movimientos sintéticos.
+fn release_pointer_when_list_closes(drop: &gtk::DropDown) {
+    let mut child = drop.first_child();
+    while let Some(w) = child {
+        if let Some(list) = w.downcast_ref::<gtk::Popover>() {
+            list.connect_closed(|list| {
+                let list = list.downgrade();
+                glib::idle_add_local_full(glib::Priority::HIGH, move || {
+                    if let Some(list) = list.upgrade() {
+                        if !list.is_visible() {
+                            list.set_sensitive(false);
+                            list.set_sensitive(true);
+                            WidgetExt::unrealize(&list);
+                        }
+                    }
+                    glib::ControlFlow::Break
+                });
+            });
+        }
+        child = w.next_sibling();
+    }
+}
+
+/// Ajuste de línea para los textos del formulario (información del catálogo
+/// y errores). Sin límite de ancho natural, un texto largo pide una sola
+/// línea y ensancha el popover a más del doble: se sale de la ventana y,
+/// donde el escritorio limita el tamaño de las ventanas emergentes, GTK lo
+/// cierra porque el contenido no cabe (se pierde el trazo). Con el ancho
+/// natural mínimo, el texto parte línea dentro del ancho del formulario y el
+/// popover solo crece en alto.
+fn wrap_within_form(label: &gtk::Label) {
+    label.set_wrap(true);
+    label.set_xalign(0.0);
+    label.set_width_chars(1);
+    label.set_max_width_chars(1);
 }
 
 /// Texto informativo de un elemento del catálogo.

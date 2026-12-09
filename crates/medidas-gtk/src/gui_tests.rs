@@ -1665,3 +1665,70 @@ fn gui_hint_never_overlaps_zoom_bar() {
     ui.window.set_default_size(1000, 700);
     check(&ui, "1000x700");
 }
+
+/// Elegir en el catálogo una medida con texto informativo largo («Alto de
+/// cabeza…»), o provocar el mensaje de error, no ensancha el popover de
+/// calibración: el texto parte línea dentro del formulario. Antes pedía una
+/// sola línea y el popover pasaba de unos 340 px a más de 840; donde el
+/// escritorio limita el tamaño de las ventanas emergentes, GTK lo cerraba y
+/// solo se podía elegir «Diámetro del iris». Aceptar esa referencia, de
+/// nombre largo, tampoco ensancha el panel derecho.
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
+fn gui_calibration_catalog_keeps_popover_and_inspector_width() {
+    let (_app, ui, dir) = setup();
+    ui.window.set_default_size(1280, 800);
+    ui.import_paths(vec![png(&dir, "a.png", 400, 600)]);
+    pump();
+    let panel = |ui: &Ui| (ui.inspector.root.width(), ui.canvas.width());
+    let panel_before = panel(&ui);
+    ui.set_tool(Tool::Calibrate);
+    ui.canvas_click(100.0, 100.0, 0);
+    ui.canvas_click(100.0, 200.0, 2000);
+    pump();
+    let popover = find::<gtk::Popover>(&ui.canvas, |_| true).unwrap();
+    assert!(popover.is_visible());
+    let width_before = popover.width();
+    // En orden: tipo, elemento del catálogo y unidad.
+    let drops: Vec<gtk::DropDown> = {
+        let mut all = Vec::new();
+        descendants(popover.upcast_ref(), &mut all);
+        all.into_iter().filter_map(|w| w.downcast().ok()).collect()
+    };
+    let (kind, preset) = (&drops[0], &drops[1]);
+    let check = |what: &str| {
+        pump();
+        assert!(popover.is_visible(), "{what}: el popover se cerró");
+        assert_eq!(popover.width(), width_before, "{what}: cambió de ancho");
+    };
+
+    // El mensaje de error (sin longitud escrita).
+    button(&popover, "Aceptar").emit_clicked();
+    check("mensaje de error");
+
+    // Catálogo de cuerpo humano: todas sus medidas, de texto corto y largo.
+    kind.set_selected(3);
+    check("catálogo de cuerpo humano");
+    let n = preset.model().map_or(0, |m| m.n_items());
+    assert!(n >= 6, "el catálogo de cuerpo humano tiene {n} elementos");
+    for i in 0..n {
+        preset.set_selected(i);
+        check(&format!("elemento {i}"));
+    }
+    // «Alto de cabeza» depende de la estatura: sin altura marcada, el texto
+    // explica que se usa la media y es el más largo.
+    preset.set_selected(2);
+    check("alto de cabeza");
+    assert!(
+        find::<gtk::Label>(&popover, |l| l.text().contains("estatura media")).is_some(),
+        "no se muestra el aviso de la estatura media"
+    );
+
+    button(&popover, "Aceptar").emit_clicked();
+    pump();
+    assert_eq!(
+        ui.state.borrow().active_image().unwrap().references().len(),
+        1
+    );
+    assert_eq!(panel(&ui), panel_before, "la referencia ensanchó el panel");
+}
