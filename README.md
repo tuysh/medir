@@ -52,7 +52,9 @@ Los binarios los genera GitHub Actions (`.github/workflows/release.yml`):
 - **A mano**: pestaña **Actions** > **Release** > **Run workflow**. Genera el
   AppImage y el zip de Windows como artefactos de esa ejecución.
 - **Versión publicada**: sube `version` en `[workspace.package]` del
-  `Cargo.toml` raíz, haz commit y empuja una etiqueta con la misma versión:
+  `Cargo.toml` raíz y sincroniza `Cargo.lock` con `./cargo-box update --workspace`.
+  Comprueba `./cargo-box check --workspace --locked`, guarda ambos archivos en
+  el mismo commit y empuja una etiqueta que coincida con la versión.
 
   ```bash
   git tag v0.1.0
