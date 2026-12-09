@@ -1518,3 +1518,44 @@ fn gui_sheet_quick_height_with_extras() {
     }
     assert_eq!(sheet_row_value(&ui, "Extra de abajo").as_deref(), Some("—"));
 }
+
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
+fn gui_hint_never_overlaps_zoom_bar() {
+    let (_app, ui, dir) = setup();
+    ui.import_paths(vec![png(&dir, "a.png", 200, 300)]);
+    ui.set_tool(Tool::Measure(ToolKind::Sheet));
+    ui.canvas_click(50.0, 60.0, 0);
+    ui.canvas_click(50.0, 260.0, 1000);
+    // Paso 3: el texto más largo.
+    assert!(ui.hint.text().contains("3 de 12"), "{}", ui.hint.text());
+    let overlay = ui.hint.parent().unwrap();
+    let zoombar = find::<gtk::Button>(&overlay, |b| b.label().is_some_and(|l| l == "Ajustar"))
+        .and_then(|b| b.parent())
+        .expect("sin barra de zoom");
+    let check = |ui: &Ui, what: &str| {
+        pump();
+        let h = ui.hint.compute_bounds(&overlay).unwrap();
+        let z = zoombar.compute_bounds(&overlay).unwrap();
+        let g = ui.guide.root.compute_bounds(&overlay).unwrap();
+        eprintln!(
+            "{what}: overlay {} hint {}..{} zoom {}",
+            overlay.width(),
+            h.x(),
+            h.x() + h.width(),
+            z.x()
+        );
+        assert!(
+            h.x() + h.width() <= z.x(),
+            "{what}: el texto de ayuda invade la barra de zoom"
+        );
+        assert!(
+            g.x() + g.width() <= z.x(),
+            "{what}: la barra del modo guiado invade la barra de zoom"
+        );
+    };
+    check(&ui, "tamaño inicial");
+    // Ventana más pequeña: el texto se recorta con elipsis.
+    ui.window.set_default_size(1000, 700);
+    check(&ui, "1000x700");
+}

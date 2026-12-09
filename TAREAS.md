@@ -201,7 +201,7 @@ abajo), y cuánto añade cada extra.
 - [x] La tabla del inspector muestra las filas nuevas.
 - [x] Tests de interfaz: camino corto (coronilla, suelo, punto más alto,
       Intro) y ficha con los doce puntos.
-- [ ] El texto de ayuda más largo no se monta sobre los controles de zoom.
+- [x] El texto de ayuda más largo no se monta sobre los controles de zoom.
 
 **Cierre**
 
