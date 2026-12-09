@@ -34,13 +34,14 @@ const CSS: &str = "
 ";
 
 /// Atajos globales (los de una sola tecla se tratan en `on_key`).
-pub const ACCELS: [(&str, &[&str]); 11] = [
+pub const ACCELS: [(&str, &[&str]); 12] = [
     ("win.open", &["<Primary>o"]),
     ("win.save", &["<Primary>s"]),
     ("win.save-as", &["<Primary><Shift>s"]),
     ("win.import", &["<Primary>i"]),
     ("win.undo", &["<Primary>z"]),
     ("win.redo", &["<Primary><Shift>z", "<Primary>y"]),
+    ("win.compare", &["<Primary>l"]),
     ("win.fit", &["<Primary>0"]),
     ("win.actual", &["<Primary>1"]),
     (
@@ -94,6 +95,9 @@ pub fn build(app: &gtk::Application) -> Rc<Ui> {
     header_bar.pack_start(&open);
     header_bar.pack_start(&import);
     header_bar.pack_start(&history);
+    let compare = icon_button(Icon::Compare, "Comparativa (Ctrl+L)");
+    compare.set_action_name(Some("win.compare"));
+    header_bar.pack_start(&compare);
 
     let save = gtk::Button::with_label("Guardar");
     save.set_tooltip_text(Some("Guardar (Ctrl+S)"));
@@ -317,7 +321,7 @@ pub fn build(app: &gtk::Application) -> Rc<Ui> {
         window: window.clone(),
         state: RefCell::new(State::new()),
         updating: Cell::new(false),
-        last_row_removal: Cell::new(None),
+        last_row_action: Cell::new(None),
         canvas: canvas.clone(),
         header: Header {
             title,
@@ -344,6 +348,7 @@ pub fn build(app: &gtk::Application) -> Rc<Ui> {
         },
         sidebar,
         inspector,
+        compare: RefCell::new(None),
     });
 
     connect(
@@ -405,6 +410,7 @@ fn connect(
             u.redo();
         }
     });
+    a("compare", Ui::show_compare);
     a("fit", Ui::zoom_fit);
     a("actual", Ui::zoom_actual);
     a("zoom-in", |u| u.zoom_step(1.25));

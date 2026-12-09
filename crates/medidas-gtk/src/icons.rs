@@ -32,6 +32,9 @@ pub enum Icon {
     Rename,
     Trash,
     Menu,
+    Down,
+    Up,
+    Compare,
 }
 
 /// Icono de 16x16 para poner como hijo de un botón.
@@ -150,9 +153,20 @@ fn draw_icon(cr: &cairo::Context, icon: Icon, w: f64, h: f64, c: &gdk::RGBA) {
             line(&[(6.5, 6.5), (6.8, 11.5)]);
             line(&[(9.5, 6.5), (9.2, 11.5)]);
         }
-        Icon::Menu => {
+        Icon::Menu | Icon::Down => {
             // Flecha hacia abajo.
             line(&[(4.0, 6.0), (8.0, 10.0), (12.0, 6.0)]);
+        }
+        Icon::Up => {
+            line(&[(4.0, 10.0), (8.0, 6.0), (12.0, 10.0)]);
+        }
+        Icon::Compare => {
+            // Tres personajes de distinta altura sobre el suelo común.
+            line(&[(1.0, 14.0), (15.0, 14.0)]);
+            for (x, top) in [(2.5, 7.0), (6.5, 2.5), (10.5, 9.0)] {
+                cr.rectangle(x, top, 3.0, 14.0 - top);
+                let _ = cr.stroke();
+            }
         }
     }
 }

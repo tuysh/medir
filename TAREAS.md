@@ -22,8 +22,8 @@ sesiones y para ver de un vistazo qué falta.
 | 1 | Regla de cabezas | Hecha | #3 |
 | 2 | Ficha guiada del personaje | Hecha | #4 |
 | 3 | Altura con y sin extras | Hecha | #6 |
-| 4 | Contorno estimado (busto, cintura, cadera) | En revisión | #8 |
-| 5 | Comparativa entre personajes | Pendiente | — |
+| 4 | Contorno estimado (busto, cintura, cadera) | Hecha | #8 |
+| 5 | Comparativa entre personajes | En revisión | #11 |
 | 6 | Líneas guía y niveles | Pendiente | — |
 | 7 | Círculo/elipse y división de segmentos | Pendiente | — |
 | 8 | Exportar la ficha | Pendiente | — |
@@ -294,15 +294,83 @@ el contorno.
 Varios personajes, incluso de imágenes distintas, lado a lado a la misma
 escala, con suelo común y la diferencia de altura.
 
-- [ ] Diseño: qué identifica a un «personaje» (una medida de altura o regla
-      de cabezas por imagen) y dónde vive la comparativa en el documento.
-- [ ] Núcleo: alturas en una unidad común y diferencias, con margen; error
-      claro si alguna imagen no está calibrada.
-- [ ] `.lum`: lo que haga falta guardar y subida de versión, con tests.
-- [ ] Interfaz: vista de comparativa (siluetas o barras a escala) sin
-      decodificar más de una imagen a la vez.
-- [ ] Tests de núcleo y de interfaz.
-- [ ] Verificación, `CLAUDE.md`, pull request.
+**Diseño**
+
+- Un **personaje** de la comparativa es una medida que cuenta como longitud:
+  altura, distancia, polilínea, o la estatura de una regla de cabezas o de
+  una ficha. Puede estar en cualquier imagen; una imagen puede aportar
+  varios (una lámina con varios personajes).
+- La comparativa es una **lista ordenada del documento** (`Lineup`), sin
+  repetidos. El primero de la lista es la **referencia**: las diferencias se
+  dan respecto a él. Reordenar cambia la referencia.
+- Se modifica solo por `Editor` (añadir, quitar, mover), con deshacer.
+- Si la medida de una entrada se borra (o su imagen), la entrada **queda
+  pendiente con error** hasta que se deshaga o se quite, igual que en
+  proporciones y contornos.
+- Las alturas salen en una **unidad real común**: la de visualización de la
+  imagen de la referencia si es una unidad de longitud real; si no, cm. Una
+  imagen sin calibrar no se puede comparar: su fila lo dice.
+- Cada fila: nombre, altura ± margen, diferencia con la referencia ± margen
+  y porcentaje. El margen de la diferencia tiene en cuenta que dos medidas
+  de la misma imagen comparten la escala.
+- Si la medida conoce la cabeza (regla de cabezas, ficha con mentón), la
+  fila la lleva para dibujarla.
+- `.lum`: registro nuevo de documento ⇒ versión de formato 6, que solo se
+  exige si la comparativa no está vacía.
+- Vista: ventana secundaria «Comparativa» con un dibujo (suelo común, una
+  barra por personaje a escala, cabeza marcada, nombre, altura y diferencia)
+  y la lista para reordenar y quitar. No decodifica ninguna imagen.
+
+**Núcleo (`medidas-core`)**
+
+- [x] `Lineup` en `Document`: lista ordenada de medidas, sin repetidos; solo
+      admite medidas que cuentan como longitud (un contorno no).
+- [x] `Editor`: añadir, quitar y mover entradas, con deshacer.
+- [x] Lectura de la comparativa: unidad común, altura de cada entrada,
+      diferencia y porcentaje respecto a la referencia, con margen (escala
+      compartida en la misma imagen); cabeza cuando se conoce.
+- [x] Errores por fila: medida borrada, imagen sin calibrar, medida
+      degenerada. Una fila con error no impide las demás; si la referencia
+      falla, no hay diferencias.
+- [x] `.lum` versión 6: registro de la comparativa; versiones anteriores
+      intactas; fixture v5 real.
+- [x] Tests: lista (repetidos, tipos no admitidos), `Editor` (deshacer y
+      rehacer), lectura (misma y distinta imagen, márgenes, sin calibrar,
+      borrado y deshecho), ida y vuelta `.lum`, registros dañados.
+
+**Interfaz (`medidas-gtk`)**
+
+- [x] Inspector: «Añadir a la comparativa» / «Quitar de la comparativa» en
+      las medidas que cuentan como longitud.
+- [x] Botón «Comparativa» en la cabecera (icono propio) y atajo; abre la
+      ventana secundaria.
+- [x] Geometría del dibujo sin GTK (escala común, suelo, barras, cabeza,
+      rótulos que no se pisan), con tests.
+- [x] Ventana: dibujo en un único nodo cairo y lista con mover arriba/abajo
+      y quitar; estado vacío que explica cómo añadir personajes; filas con
+      error legibles.
+- [x] La ventana se actualiza con cada cambio del documento (también
+      deshacer) y se reconstruye al abrir otro documento.
+- [x] Tests de interfaz: añadir desde el inspector, reordenar, quitar,
+      deshacer, medida borrada.
+
+**Cierre**
+
+- [x] Verificación independiente (verificador): apta; sus observaciones
+      están aplicadas.
+- [x] `CLAUDE.md` al día.
+- [x] Pull request abierto.
+
+**Pendiente conocido**
+
+- El dibujo son barras a escala, no la silueta de cada personaje. Recortar
+  cada personaje de su imagen exigiría decodificar las imágenes de una en
+  una y guardar miniaturas.
+- Si una imagen se calibró transfiriendo la escala desde otra, sus escalas
+  están relacionadas, pero la comparativa las trata como independientes: el
+  margen de la diferencia sale algo mayor de lo necesario.
+- Una entrada cuya medida se borró se queda en la lista como «Medida
+  borrada» hasta que se quita a mano o se deshace el borrado.
 
 ## 6. Líneas guía y niveles
 

@@ -270,6 +270,13 @@ impl Shape {
         }
     }
 
+    /// ¿Cuenta como longitud (admisible en la comparativa, como referencia,
+    /// como unidad…)? Mismo criterio que [`Shape::length_px`], sin error de
+    /// marcado.
+    pub fn counts_as_length(&self) -> bool {
+        self.length_px(0.0).is_some()
+    }
+
     /// Longitud en píxeles y su desviación, si la forma es una longitud.
     /// La regla de cabezas y la ficha cuentan como longitud por su
     /// estatura, que está definida aunque el resto esté mal colocado. El
@@ -415,6 +422,24 @@ mod tests {
             }))
         );
         assert_eq!(r.length_px(e), None);
+    }
+
+    #[test]
+    fn counts_as_length_matches_length_px() {
+        let shape = |k, pts: &[(f64, f64)]| {
+            Shape::from_points(k, pts.iter().map(|&(x, y)| p(x, y)).collect()).unwrap()
+        };
+        let line = [(0.0, 0.0), (0.0, 10.0)];
+        for k in [ToolKind::Distance, ToolKind::Height, ToolKind::Width] {
+            assert!(shape(k, &line).counts_as_length());
+        }
+        assert!(
+            shape(ToolKind::HeadRuler, &[(0.0, 0.0), (0.0, 2.0), (0.0, 10.0)]).counts_as_length()
+        );
+        assert!(!shape(ToolKind::Rectangle, &line).counts_as_length());
+        assert!(!shape(ToolKind::Angle, &[(1.0, 0.0), (0.0, 0.0), (0.0, 1.0)]).counts_as_length());
+        let ratio = Shape::ratio(MeasurementId::from_raw(1), MeasurementId::from_raw(2));
+        assert!(!ratio.counts_as_length());
     }
 
     #[test]

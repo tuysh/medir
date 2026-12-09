@@ -275,6 +275,14 @@ pub(crate) fn scale_estimate(
     Estimate::new(scaled, (sigma * f).hypot(scaled * rel))
 }
 
+/// Cociente `a / b` de dos estimaciones independientes: su margen relativo
+/// es la suma cuadrática de los márgenes relativos. `b` debe ser > 0.
+pub(crate) fn quotient(a: Estimate, b: Estimate) -> Estimate {
+    let value = a.value / b.value;
+    let rel = a.relative_margin().hypot(b.relative_margin());
+    Estimate::new(value, value.abs() * rel)
+}
+
 /// Formatea un número con `decimals` decimales y coma decimal.
 pub fn format_number(value: f64, decimals: usize) -> String {
     let mut s = String::new();

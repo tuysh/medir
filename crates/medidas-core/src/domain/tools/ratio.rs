@@ -1,5 +1,5 @@
 use super::{RawReading, Shape};
-use crate::domain::units::scale_estimate;
+use crate::domain::units::{quotient, scale_estimate};
 use crate::domain::{Calibration, Dimension, Document, DomainError, Estimate, MeasurementId};
 
 /// Proporción entre dos medidas existentes (p. ej. piernas / altura total).
@@ -84,9 +84,7 @@ impl Ratio {
         if b.value.is_nan() || b.value <= 0.0 {
             return Err(DomainError::DivisionByZero);
         }
-        let value = a.value / b.value;
-        let rel = a.relative_margin().hypot(b.relative_margin());
-        Ok(Estimate::new(value, value.abs() * rel))
+        Ok(quotient(a, b))
     }
 }
 

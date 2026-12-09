@@ -2084,3 +2084,501 @@ fn gui_girth_dangling_depth_can_go_back_to_assumed() {
         "elegir «Supuesta» no desenlazó la medida borrada (el desplegable ya mostraba «Supuesta»)"
     );
 }
+
+// ----- Comparativa entre personajes -----
+
+/// Dos imágenes («Ana» 100 cm y «Beto» 120 cm, calibradas con un segmento de
+/// 100 px) con una altura de 100 px cada una, ya en la comparativa.
+fn lineup_setup(ui: &Rc<Ui>, dir: &Path) -> Vec<medidas_core::MeasurementId> {
+    ui.import_paths(vec![
+        png(dir, "Ana.png", 100, 200),
+        png(dir, "Beto.png", 100, 200),
+    ]);
+    let mut ids = Vec::new();
+    {
+        let mut st = ui.state.borrow_mut();
+        let images: Vec<_> = st
+            .editor
+            .document()
+            .images()
+            .iter()
+            .map(|i| i.id())
+            .collect();
+        for (img, cm) in images.into_iter().zip([100.0, 120.0]) {
+            st.editor
+                .add_reference(
+                    img,
+                    medidas_core::ReferenceSource::CharacterHeight,
+                    vec![Point::new(0.0, 0.0), Point::new(0.0, 100.0)],
+                    medidas_core::RealLength::new(cm, LengthUnit::Centimeter).unwrap(),
+                )
+                .unwrap();
+            let shape = Shape::from_points(
+                ToolKind::Height,
+                vec![Point::new(20.0, 0.0), Point::new(20.0, 100.0)],
+            )
+            .unwrap();
+            let m = st.editor.add_measurement(img, shape).unwrap();
+            st.editor.add_to_lineup(m).unwrap();
+            ids.push(m);
+        }
+    }
+    ui.refresh_all();
+    pump();
+    ids
+}
+
+fn lineup_ids(ui: &Ui) -> Vec<medidas_core::MeasurementId> {
+    ui.state.borrow().editor.document().lineup().to_vec()
+}
+
+fn compare_window(ui: &Ui) -> Rc<crate::compare::CompareWindow> {
+    ui.compare.borrow().clone().expect("la ventana no existe")
+}
+
+/// Textos de las tres columnas de cada fila de la lista de la comparativa.
+fn compare_rows(ui: &Ui) -> Vec<Vec<String>> {
+    let list = compare_window(ui).list.clone();
+    let mut rows = Vec::new();
+    let mut i = 0;
+    while let Some(row) = list.row_at_index(i) {
+        let mut labels = Vec::new();
+        descendants(row.upcast_ref(), &mut labels);
+        rows.push(
+            labels
+                .into_iter()
+                .filter_map(|w| w.downcast::<gtk::Label>().ok())
+                .map(|l| l.text().to_string())
+                .collect(),
+        );
+        i += 1;
+    }
+    rows
+}
+
+fn compare_button(ui: &Ui, row: i32, tooltip: &str) -> gtk::Button {
+    let list = compare_window(ui).list.clone();
+    let row = list.row_at_index(row).expect("no hay esa fila");
+    find::<gtk::Button>(&row, |b| {
+        b.tooltip_text().is_some_and(|t| t.starts_with(tooltip))
+    })
+    .unwrap_or_else(|| panic!("no hay botón «{tooltip}»"))
+}
+
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
+fn gui_lineup_add_and_remove_from_inspector() {
+    let (_app, ui, dir) = setup();
+    ui.import_paths(vec![png(&dir, "a.png", 300, 300)]);
+    let m = add_distance(&ui, (0.0, 0.0), (0.0, 40.0));
+    ui.select(Some(Owner::Measurement(m)));
+    pump();
+    let btn = &ui.inspector.compare;
+    assert!(btn.is_visible());
+    assert_eq!(btn.label().unwrap(), "Añadir a la comparativa");
+    btn.emit_clicked();
+    pump();
+    assert_eq!(lineup_ids(&ui), [m]);
+    assert_eq!(btn.label().unwrap(), "Quitar de la comparativa");
+    assert_eq!(ui.toast.label.text(), "Añadida a la comparativa");
+    // «Deshacer» del aviso y el botón vuelven a su estado.
+    click_toast_undo(&ui);
+    assert!(lineup_ids(&ui).is_empty());
+    assert_eq!(btn.label().unwrap(), "Añadir a la comparativa");
+    btn.emit_clicked();
+    pump();
+    btn.emit_clicked();
+    pump();
+    assert!(lineup_ids(&ui).is_empty(), "quitar la devuelve a 0");
+    // Deshacer desde la cabecera devuelve la entrada y el texto sigue al día.
+    ui.undo();
+    pump();
+    assert_eq!(lineup_ids(&ui), [m]);
+    assert_eq!(btn.label().unwrap(), "Quitar de la comparativa");
+}
+
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
+fn gui_lineup_button_absent_for_girth_and_angle() {
+    let (_app, ui, dir) = setup();
+    ui.import_paths(vec![png(&dir, "a.png", 400, 600)]);
+    ui.set_tool(Tool::Measure(ToolKind::Angle));
+    ui.canvas_click(100.0, 100.0, 0);
+    ui.canvas_click(50.0, 100.0, 2000);
+    ui.canvas_click(50.0, 200.0, 4000);
+    pump();
+    assert!(
+        matches!(ui.state.borrow().selection, Some(Owner::Measurement(_))),
+        "el ángulo no quedó seleccionado"
+    );
+    assert!(!ui.inspector.compare.is_visible(), "botón en un ángulo");
+    ui.set_tool(Tool::Measure(ToolKind::Girth));
+    ui.canvas_click(50.0, 300.0, 10_000);
+    ui.canvas_click(150.0, 300.0, 11_000);
+    pump();
+    assert!(!ui.inspector.compare.is_visible(), "botón en un contorno");
+    let d = add_distance(&ui, (0.0, 0.0), (0.0, 40.0));
+    ui.select(Some(Owner::Measurement(d)));
+    pump();
+    assert!(ui.inspector.compare.is_visible());
+}
+
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
+fn gui_lineup_window_rows_and_texts() {
+    let (_app, ui, dir) = setup();
+    lineup_setup(&ui, &dir);
+    assert!(ui.compare.borrow().is_none(), "se creó sin abrirla");
+    ui.show_compare();
+    pump();
+    let win = compare_window(&ui);
+    assert!(win.window.is_visible());
+    assert_eq!(win.stack.visible_child_name().unwrap(), "content");
+    let rows = compare_rows(&ui);
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0][0], "Ana");
+    assert_eq!(rows[0][2], "Referencia");
+    assert_eq!(rows[1][0], "Beto");
+    assert!(rows[1][1].starts_with("120"), "{:?}", rows[1]);
+    assert!(
+        rows[1][2].starts_with("+20") && rows[1][2].ends_with("(+20 %)"),
+        "{:?}",
+        rows[1]
+    );
+}
+
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
+fn gui_lineup_move_changes_order_and_reference() {
+    let (_app, ui, dir) = setup();
+    let ids = lineup_setup(&ui, &dir);
+    ui.show_compare();
+    pump();
+    assert!(!compare_button(&ui, 0, "Subir").is_sensitive());
+    assert!(!compare_button(&ui, 1, "Bajar").is_sensitive());
+    compare_button(&ui, 0, "Bajar").emit_clicked();
+    pump();
+    assert_eq!(lineup_ids(&ui), [ids[1], ids[0]]);
+    let rows = compare_rows(&ui);
+    assert_eq!(rows[0][0], "Beto");
+    assert_eq!(rows[0][2], "Referencia");
+    assert!(rows[1][2].starts_with('−'), "{:?}", rows[1]);
+    // Un solo paso de deshacer.
+    ui.undo();
+    pump();
+    assert_eq!(lineup_ids(&ui), ids);
+    assert_eq!(compare_rows(&ui)[0][0], "Ana");
+}
+
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
+fn gui_lineup_remove_row_and_undo() {
+    let (_app, ui, dir) = setup();
+    let ids = lineup_setup(&ui, &dir);
+    ui.show_compare();
+    pump();
+    compare_button(&ui, 0, "Quitar").emit_clicked();
+    pump();
+    assert_eq!(lineup_ids(&ui), [ids[1]]);
+    assert_eq!(compare_rows(&ui).len(), 1);
+    ui.undo();
+    pump();
+    assert_eq!(lineup_ids(&ui), ids);
+    assert_eq!(compare_rows(&ui).len(), 2);
+}
+
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
+fn gui_lineup_deleted_measurement_is_pending_and_recovers() {
+    let (_app, ui, dir) = setup();
+    let ids = lineup_setup(&ui, &dir);
+    ui.show_compare();
+    pump();
+    {
+        let mut st = ui.state.borrow_mut();
+        let img = st
+            .editor
+            .document()
+            .find_measurement(ids[1])
+            .unwrap()
+            .0
+            .id();
+        st.editor.remove_measurement(img, ids[1]).unwrap();
+    }
+    ui.refresh();
+    pump();
+    let rows = compare_rows(&ui);
+    assert_eq!(rows.len(), 2, "la entrada pendiente desapareció");
+    assert_eq!(rows[1][0], "Medida borrada");
+    assert_eq!(rows[1][2], "Medida borrada");
+    ui.undo();
+    pump();
+    assert_eq!(compare_rows(&ui)[1][0], "Beto");
+}
+
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
+fn gui_lineup_empty_state() {
+    let (_app, ui, dir) = setup();
+    ui.import_paths(vec![png(&dir, "a.png", 100, 100)]);
+    ui.show_compare();
+    pump();
+    let win = compare_window(&ui);
+    assert_eq!(win.stack.visible_child_name().unwrap(), "empty");
+    let empty = win.stack.child_by_name("empty").unwrap();
+    assert!(empty.is_child_visible());
+    let text = find::<gtk::Label>(&empty, |l| l.text().starts_with("Aún no hay personajes"));
+    assert!(text.is_some());
+}
+
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
+fn gui_lineup_window_close_and_reopen() {
+    let (_app, ui, dir) = setup();
+    let ids = lineup_setup(&ui, &dir);
+    ui.show_compare();
+    pump();
+    compare_window(&ui).window.close();
+    pump();
+    assert!(!compare_window(&ui).window.is_visible());
+    // Con la ventana oculta los cambios no la tocan; al abrirla se ponen al día.
+    ui.state
+        .borrow_mut()
+        .editor
+        .remove_from_lineup(ids[0])
+        .unwrap();
+    ui.refresh();
+    pump();
+    // Oculta, `update_compare` no hace trabajo: las filas siguen como
+    // estaban (no se reconstruyeron).
+    assert_eq!(compare_rows(&ui).len(), 2);
+    ui.show_compare();
+    pump();
+    assert!(compare_window(&ui).window.is_visible());
+    assert_eq!(compare_rows(&ui).len(), 1);
+    // Cerrar con `window.close()` y volver a abrir con `show_compare()`
+    // la deja visible otra vez.
+    compare_window(&ui).window.close();
+    pump();
+    ui.show_compare();
+    pump();
+    assert!(compare_window(&ui).window.is_visible());
+}
+
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
+fn gui_lineup_row_activation_goes_to_the_measurement() {
+    let (_app, ui, dir) = setup();
+    let ids = lineup_setup(&ui, &dir);
+    ui.show_compare();
+    pump();
+    let first_image = ui.state.borrow().editor.document().images()[0].id();
+    assert_ne!(ui.state.borrow().active, Some(first_image));
+    let row = compare_window(&ui).list.row_at_index(0).unwrap();
+    compare_window(&ui)
+        .list
+        .emit_by_name::<()>("row-activated", &[&row]);
+    pump();
+    assert_eq!(ui.state.borrow().active, Some(first_image));
+    assert_eq!(
+        ui.state.borrow().selection,
+        Some(Owner::Measurement(ids[0]))
+    );
+}
+
+// ----- Comparativa: casos adicionales -----
+
+fn compare_keys(ui: &Ui) -> gtk::EventControllerKey {
+    compare_window(ui)
+        .window
+        .observe_controllers()
+        .into_iter()
+        .filter_map(|c| c.ok()?.downcast::<gtk::EventControllerKey>().ok())
+        .next()
+        .expect("la ventana de comparativa no tiene controlador de teclado")
+}
+
+fn press_with(keys: &gtk::EventControllerKey, k: gdk::Key, mods: gdk::ModifierType) -> bool {
+    keys.emit_by_name::<bool>("key-pressed", &[&k.into_glib(), &0u32, &mods])
+}
+
+/// Ctrl+Z / Ctrl+Mayús+Z / Ctrl+Y en la ventana secundaria actúan sobre el
+/// documento y la lista se pone al día; Esc la oculta sin destruirla.
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
+fn gui_lineup_keys_in_compare_window() {
+    let (_app, ui, dir) = setup();
+    let ids = lineup_setup(&ui, &dir);
+    ui.show_compare();
+    pump();
+    let keys = compare_keys(&ui);
+    let ctrl = gdk::ModifierType::CONTROL_MASK;
+    assert!(press_with(&keys, gdk::Key::z, ctrl));
+    pump();
+    assert_eq!(lineup_ids(&ui), [ids[0]]);
+    assert_eq!(compare_rows(&ui).len(), 1);
+    assert!(press_with(
+        &keys,
+        gdk::Key::Z,
+        ctrl | gdk::ModifierType::SHIFT_MASK
+    ));
+    pump();
+    assert_eq!(lineup_ids(&ui), ids);
+    assert_eq!(compare_rows(&ui).len(), 2);
+    assert!(press_with(&keys, gdk::Key::z, ctrl));
+    assert!(press_with(&keys, gdk::Key::y, ctrl));
+    pump();
+    assert_eq!(compare_rows(&ui).len(), 2);
+    // Una tecla cualquiera no se consume.
+    assert!(!press_with(&keys, gdk::Key::a, gdk::ModifierType::empty()));
+    assert!(press_with(
+        &keys,
+        gdk::Key::Escape,
+        gdk::ModifierType::empty()
+    ));
+    pump();
+    let win = compare_window(&ui);
+    assert!(!win.window.is_visible());
+    // Oculta: un cambio no la toca (las filas siguen siendo 2)…
+    ui.state
+        .borrow_mut()
+        .editor
+        .remove_from_lineup(ids[1])
+        .unwrap();
+    ui.refresh();
+    pump();
+    let mut n = 0;
+    while win.list.row_at_index(n).is_some() {
+        n += 1;
+    }
+    assert_eq!(n, 2, "la ventana oculta se actualizó");
+    // …y al volver a mostrarla con Ctrl+L de la ventana principal se pone
+    // al día.
+    WidgetExt::activate_action(&ui.window, "win.compare", None).unwrap();
+    pump();
+    assert!(win.window.is_visible());
+    assert_eq!(compare_rows(&ui).len(), 1);
+    assert!(press_with(&keys, gdk::Key::l, ctrl));
+    pump();
+    assert!(!win.window.is_visible());
+}
+
+/// Abrir otro documento con la ventana abierta: la lista pasa a ser la del
+/// documento nuevo y sus botones actúan sobre él; las filas viejas se
+/// liberan.
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
+fn gui_lineup_open_other_document_with_window_open() {
+    let (_app, ui, dir) = setup();
+    lineup_setup(&ui, &dir);
+    ui.show_compare();
+    pump();
+    assert_eq!(compare_rows(&ui).len(), 2);
+    let old_row = compare_window(&ui)
+        .list
+        .row_at_index(0)
+        .unwrap()
+        .downgrade();
+
+    // Documento nuevo con una sola entrada (mismos ids bajos).
+    let bytes = std::fs::read(png(&dir, "c.png", 100, 100)).unwrap();
+    let mut ed = medidas_core::Editor::new();
+    let img = ed.add_image("Carla", bytes, 100, 100).unwrap();
+    ed.add_reference(
+        img,
+        medidas_core::ReferenceSource::CharacterHeight,
+        vec![Point::new(0.0, 0.0), Point::new(0.0, 50.0)],
+        medidas_core::RealLength::new(80.0, LengthUnit::Centimeter).unwrap(),
+    )
+    .unwrap();
+    let m = ed
+        .add_measurement(
+            img,
+            Shape::from_points(
+                ToolKind::Height,
+                vec![Point::new(5.0, 0.0), Point::new(5.0, 100.0)],
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    ed.add_to_lineup(m).unwrap();
+    let path = dir.join("c.lum");
+    ed.save_as(&medidas_core::LumStore, path.clone()).unwrap();
+
+    ui.state.borrow_mut().editor = medidas_core::Editor::new(); // abre sin preguntar
+    ui.open_path(path);
+    pump();
+    let rows = compare_rows(&ui);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0][0], "Carla");
+    assert!(rows[0][1].starts_with("160"), "{rows:?}");
+    assert!(
+        old_row.upgrade().is_none(),
+        "fila del documento anterior viva"
+    );
+    compare_button(&ui, 0, "Quitar").emit_clicked();
+    pump();
+    assert!(lineup_ids(&ui).is_empty());
+    assert_eq!(
+        compare_window(&ui).stack.visible_child_name().unwrap(),
+        "empty"
+    );
+}
+
+/// Ninguna closure retiene la ventana de comparativa en fuerte: solo
+/// `Ui::compare` (más la copia local del test).
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
+fn gui_lineup_compare_window_has_no_strong_cycles() {
+    let (_app, ui, dir) = setup();
+    lineup_setup(&ui, &dir);
+    ui.show_compare();
+    pump();
+    compare_button(&ui, 0, "Bajar").emit_clicked();
+    pump();
+    let win = compare_window(&ui);
+    assert_eq!(
+        Rc::strong_count(&win),
+        2,
+        "referencias fuertes a CompareWindow"
+    );
+    let strong_ui = Rc::strong_count(&ui);
+    ui.show_compare();
+    pump();
+    assert_eq!(
+        Rc::strong_count(&ui),
+        strong_ui,
+        "abrir de nuevo retiene Ui"
+    );
+}
+
+/// Cerrar la ventana principal con la comparativa abierta: la secundaria
+/// suelta su enlace con la principal antes de que esta se libere (si no, al
+/// liberarse después desconecta señales de un objeto ya destruido y GLib
+/// lo avisa como crítico).
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
+fn gui_lineup_main_window_closes_with_compare_open() {
+    let (_app, ui, dir) = setup();
+    lineup_setup(&ui, &dir);
+    ui.show_compare();
+    pump();
+    let win = compare_window(&ui);
+    assert!(win.window.is_visible());
+    assert!(win.window.transient_for().is_some());
+    // La principal no se libera hasta que `Ui` suelta su referencia: es
+    // entonces cuando emite `destroy`.
+    let main = ui.window.downgrade();
+    ui.window.destroy();
+    pump();
+    drop(ui);
+    pump();
+    assert!(main.upgrade().is_none(), "la ventana principal sigue viva");
+    assert!(!win.window.is_visible(), "la comparativa sigue visible");
+    assert!(
+        win.window.transient_for().is_none(),
+        "la comparativa sigue enlazada a la ventana principal destruida"
+    );
+    drop(win);
+    pump();
+}

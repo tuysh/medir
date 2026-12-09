@@ -307,6 +307,7 @@ impl Ui {
                 // valores mostrados; nada de reconstruir listas.
                 self.canvas.queue_draw();
                 self.update_measurement_texts(false);
+                self.update_compare(false);
             }
             Drag::Place => {
                 self.state.borrow_mut().cursor = Some((sx + dx, sy + dy));

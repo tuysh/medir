@@ -9,7 +9,7 @@ use super::ports::DocumentStore;
 use crate::domain::{
     normalize_name, validate_marking_error, Axis, CustomUnit, Document, DomainError, Girth,
     GirthZone, ImageBytes, ImageId, Measurement, MeasurementId, Point, Preset, RealLength,
-    Reference, ReferenceId, ReferenceImage, ReferenceSource, Shape, Unit, UnitId,
+    Reference, ReferenceId, ReferenceImage, ReferenceSource, Shape, Unit, UnitId, MAX_LINEUP,
 };
 
 /// Entradas de deshacer que se conservan por defecto. Cada entrada ocupa
@@ -657,13 +657,66 @@ impl Editor {
     }
 
     /// Borra una medida. Las proporciones que la usaban quedan pendientes
-    /// ([`DomainError::MissingReference`]) hasta deshacer.
+    /// ([`DomainError::MissingReference`]) hasta deshacer, y su entrada de
+    /// la comparativa, si la tiene, sigue en la lista con error
+    /// ([`DomainError::UnknownMeasurement`] en [`Document::compare`]).
     pub fn remove_measurement(
         &mut self,
         image: ImageId,
         id: MeasurementId,
     ) -> Result<(), DomainError> {
         self.commit(Change::RemoveMeasurement { image, id })
+    }
+
+    // ----- Comparativa -----
+
+    /// Añade una medida al final de la comparativa
+    /// ([`Document::lineup`]). Debe existir
+    /// ([`DomainError::UnknownMeasurement`]), contar como longitud
+    /// (distancia, polilínea, altura/anchura, o la estatura de una regla de
+    /// cabezas o de una ficha; si no, [`DomainError::NotALength`]) y no
+    /// estar ya ([`DomainError::AlreadyInLineup`]). Un paso de deshacer.
+    pub fn add_to_lineup(&mut self, id: MeasurementId) -> Result<(), DomainError> {
+        let (_, m) = self
+            .document
+            .find_measurement(id)
+            .ok_or(DomainError::UnknownMeasurement(id))?;
+        if m.shape()
+            .length_px(self.document.marking_error_px())
+            .is_none()
+        {
+            return Err(DomainError::NotALength);
+        }
+        if self.document.lineup().len() >= MAX_LINEUP {
+            return Err(DomainError::LineupFull);
+        }
+        self.commit(Change::InsertLineup {
+            index: usize::MAX,
+            id,
+        })
+    }
+
+    /// Quita una entrada de la comparativa, también una pendiente (cuya
+    /// medida se borró). [`DomainError::NotInLineup`] si no está. Un paso
+    /// de deshacer.
+    pub fn remove_from_lineup(&mut self, id: MeasurementId) -> Result<(), DomainError> {
+        self.commit(Change::RemoveLineup { id })
+    }
+
+    /// Lleva una entrada de la comparativa a la posición `index` de la
+    /// lista final (0 = referencia); un índice más allá del final la deja
+    /// la última. [`DomainError::NotInLineup`] si no está. Un paso de
+    /// deshacer; nada si no cambia de sitio.
+    pub fn move_in_lineup(&mut self, id: MeasurementId, index: usize) -> Result<(), DomainError> {
+        let lineup = self.document.lineup();
+        let from = lineup
+            .iter()
+            .position(|&e| e == id)
+            .ok_or(DomainError::NotInLineup(id))?;
+        if from == index.min(lineup.len() - 1) {
+            return Ok(());
+        }
+        self.commit(Change::MoveInLineup { id, index })
     }
 
     #[cfg(test)]
@@ -694,5 +747,7 @@ fn length_path(shape: &Shape) -> Result<Vec<Point>, DomainError> {
 
 #[cfg(test)]
 mod girth_tests;
+#[cfg(test)]
+mod lineup_tests;
 #[cfg(test)]
 mod tests;

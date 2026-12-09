@@ -1,8 +1,10 @@
 //! Cuerpo del formato `.lum`, común a todas las versiones.
 //!
 //! **Versiones.** La disposición del cuerpo es la misma desde la versión 1;
-//! cada versión solo añade tipos de registro (ver [`shape_since`]) o
-//! valores nuevos dentro de uno (ver [`sheet_since`]). Por eso hay un único
+//! cada versión solo añade tipos de registro (ver [`shape_since`]),
+//! valores nuevos dentro de uno (ver [`sheet_since`]) o, en v6, una lista
+//! de registros de documento al final que las anteriores no tienen (ver
+//! [`DOCUMENT_RECORDS_SINCE`]; la única rama por versión). Por eso hay un único
 //! lector que recibe la versión declarada en la cabecera y rechaza con
 //! [`LumError::UnsupportedFeature`] lo posterior a ella (un archivo que se
 //! declara v1 y trae una regla de cabezas está mal formado). El escritor
@@ -30,6 +32,10 @@
 //! - v4: puntos de la ficha 10 (punto más alto) y 11 (planta del pie); el
 //!   registro 7 no cambia de forma.
 //! - v5: contorno estimado (registro de medida 8).
+//! - v6: lista de registros de documento tras las imágenes, con la
+//!   comparativa (registro de documento 0). Solo se escribe v6 si la
+//!   comparativa no está vacía; hasta v5 la lista no existe y el cuerpo
+//!   acaba en la última imagen.
 //!
 //! Todos los enteros y `f64` en little-endian. Textos: `u32` longitud +
 //! UTF-8. Las referencias y las medidas van como registros
@@ -41,6 +47,14 @@
 //!
 //! ```text
 //! next_id u64 · error_marcado f64 · nº imágenes u32 · imagen*
+//!             · [desde v6] nº registros de documento u32 · registro_doc*
+//! registro_doc: tipo u8 · long u32 · carga; cada tipo como mucho una vez
+//!             (repetido ⇒ `Corrupt`; desconocido ⇒ `UnsupportedFeature`)
+//!   0 comparativa: nº entradas u32 · id u64 de medida por entrada, en
+//!             orden (la primera es la referencia). Longitud ≠ 4 + 8·nº ⇒
+//!             `Corrupt`; id 0 o ≥ next_id, o repetido ⇒ `Invalid`. Como en
+//!             la proporción, el id puede no existir (medida borrada). Sin
+//!             el registro, la comparativa está vacía.
 //! imagen:     id u64 · nombre · ancho u32 · alto u32 · unidad
 //!             · nº refs u32 · referencia* · nº unidades u32 · unidad_pers*
 //!             · nº medidas u32 · medida* · nº bytes u64 · bytes
@@ -91,14 +105,24 @@ const MAX_REFERENCES: u32 = 10_000;
 const MAX_UNITS: u32 = 10_000;
 const MAX_MEASUREMENTS: u32 = 1_000_000;
 const MAX_POINTS: u32 = MAX_PATH_POINTS as u32;
+const MAX_LINEUP: u32 = crate::domain::MAX_LINEUP as u32;
+/// Registros de documento: cada tipo va como mucho una vez, así que bastan
+/// muy pocos; el tope solo acota un recuento dañado.
+const MAX_DOCUMENT_RECORDS: u32 = 256;
 
 // Tamaños mínimos en bytes de cada elemento (para acotar recuentos).
 const MIN_IMAGE: u64 = 8 + 4 + 8 + 1 + 4 + 4 + 4 + 8;
 const MIN_RECORD: u64 = 8 + 4 + 1 + 4;
 const MIN_UNIT: u64 = 8 + 4 + 32;
+const MIN_DOCUMENT_RECORD: u64 = 1 + 4;
+const LINEUP_ENTRY: u64 = 8;
 const POINT: u64 = 16;
 
 const REF_LENGTH: u8 = 0;
+
+/// Primera versión con registros de documento tras las imágenes.
+const DOCUMENT_RECORDS_SINCE: u16 = 6;
+const DOC_LINEUP: u8 = 0;
 
 const SHAPE_DISTANCE: u8 = 0;
 const SHAPE_POLYLINE: u8 = 1;
@@ -178,18 +202,30 @@ fn shape_version(shape: &Shape) -> u16 {
     }
 }
 
-/// Menor versión del formato capaz de representar `doc`.
+/// Menor versión del formato capaz de representar `doc`: la de sus formas
+/// y, si la comparativa no está vacía, la de los registros de documento.
 pub(super) fn min_version(doc: &Document) -> u16 {
+    let floor = if doc.lineup().is_empty() {
+        1
+    } else {
+        DOCUMENT_RECORDS_SINCE
+    };
     doc.images()
         .iter()
         .flat_map(|img| img.measurements())
         .map(|m| shape_version(m.shape()))
-        .fold(1, u16::max)
+        .fold(floor, u16::max)
 }
 
 // ---------------------------------------------------------------- escritura
 
-pub(super) fn write_body<W: Write>(out: &mut Output<W>, doc: &Document) -> Result<(), LumError> {
+/// Escribe el cuerpo con la disposición de `version` (la que declara la
+/// cabecera, normalmente [`min_version`]).
+pub(super) fn write_body<W: Write>(
+    out: &mut Output<W>,
+    doc: &Document,
+    version: u16,
+) -> Result<(), LumError> {
     out.u64(doc.next_id())?;
     out.f64(doc.marking_error_px())?;
     out.count_max(doc.images().len(), MAX_IMAGES)?;
@@ -224,6 +260,28 @@ pub(super) fn write_body<W: Write>(out: &mut Output<W>, doc: &Document) -> Resul
         let bytes = img.bytes().as_slice();
         out.u64(bytes.len() as u64)?;
         out.put(bytes)?;
+    }
+    // `version` ≥ `min_version`: con comparativa siempre es ≥ 6.
+    if version >= DOCUMENT_RECORDS_SINCE {
+        write_document_records(out, doc)?;
+    }
+    Ok(())
+}
+
+/// Registros de documento (desde v6). Solo se escriben los no vacíos.
+fn write_document_records<W: Write>(out: &mut Output<W>, doc: &Document) -> Result<(), LumError> {
+    let lineup = doc.lineup();
+    out.u32(u32::from(!lineup.is_empty()))?;
+    if !lineup.is_empty() {
+        if lineup.len() > MAX_LINEUP as usize {
+            return Err(LumError::TooLarge);
+        }
+        out.u8(DOC_LINEUP)?;
+        out.u32(payload_len(4 + lineup.len() as u64 * LINEUP_ENTRY)?)?;
+        out.count_max(lineup.len(), MAX_LINEUP)?;
+        for id in lineup {
+            out.u64(id.raw())?;
+        }
     }
     Ok(())
 }
@@ -348,7 +406,38 @@ pub(super) fn read_body<R: Read>(input: &mut Input<R>, version: u16) -> Result<D
     for _ in 0..n_images {
         images.push(read_image(input, version)?);
     }
-    Ok(Document::restore(next_id, marking_error, images)?)
+    let doc = Document::restore(next_id, marking_error, images)?;
+    if version < DOCUMENT_RECORDS_SINCE {
+        return Ok(doc);
+    }
+    let mut lineup = None;
+    let n = input.count(MAX_DOCUMENT_RECORDS, MIN_DOCUMENT_RECORD)?;
+    for _ in 0..n {
+        record(input, |input, tag, len| match tag {
+            DOC_LINEUP if lineup.is_some() => {
+                Err(LumError::Corrupt("registro de documento repetido"))
+            }
+            DOC_LINEUP => {
+                lineup = Some(read_lineup(input, len)?);
+                Ok(())
+            }
+            _ => Err(LumError::UnsupportedFeature("dato del documento")),
+        })?;
+    }
+    Ok(doc.with_lineup(lineup.unwrap_or_default())?)
+}
+
+/// Carga del registro de la comparativa: recuento + ids.
+fn read_lineup<R: Read>(input: &mut Input<R>, len: u64) -> Result<Vec<MeasurementId>, LumError> {
+    let n = input.count(MAX_LINEUP, LINEUP_ENTRY)?;
+    if len != 4 + n as u64 * LINEUP_ENTRY {
+        return Err(LumError::Corrupt("longitud de registro incoherente"));
+    }
+    let mut ids = Vec::with_capacity(n.min(1024));
+    for _ in 0..n {
+        ids.push(MeasurementId::from_raw(input.u64()?));
+    }
+    Ok(ids)
 }
 
 fn read_image<R: Read>(input: &mut Input<R>, version: u16) -> Result<ReferenceImage, LumError> {
