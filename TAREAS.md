@@ -20,8 +20,8 @@ sesiones y para ver de un vistazo qué falta.
 | # | Función | Estado | PR |
 |---|---------|--------|----|
 | 1 | Regla de cabezas | Hecha | #3 |
-| 2 | Ficha guiada del personaje | En revisión | #4 |
-| 3 | Altura con y sin extras | Pendiente | — |
+| 2 | Ficha guiada del personaje | Hecha | #4 |
+| 3 | Altura con y sin extras | En curso | — |
 | 4 | Contorno estimado (busto, cintura, cadera) | Pendiente | — |
 | 5 | Comparativa entre personajes | Pendiente | — |
 | 6 | Líneas guía y niveles | Pendiente | — |
@@ -155,16 +155,58 @@ sus proporciones.
 
 ## 3. Altura con y sin extras
 
-Altura con dos topes: la coronilla real y el punto más alto (pelo, cuernos,
-sombrero), y lo mismo abajo con tacones o plataformas.
+Dos lecturas de la altura: la del cuerpo (coronilla real a planta del pie) y
+la total (con pelo, cuernos o sombrero por arriba y tacón o plataforma por
+abajo), y cuánto añade cada extra.
 
-- [ ] Diseño: forma nueva o ampliación de la regla de cabezas / la altura.
-- [ ] Núcleo: altura «cuerpo» y altura «total», y la diferencia, con margen.
-- [ ] Núcleo: cuál de las dos se usa al calibrar por altura del personaje.
-- [ ] `.lum`: registro nuevo y subida de versión, con tests.
-- [ ] Interfaz: herramienta, trazos (dos topes), tiradores, inspector.
-- [ ] Tests de núcleo y de interfaz.
-- [ ] Verificación, `CLAUDE.md`, pull request.
+**Diseño**
+
+- Es una ampliación de la ficha, no una herramienta aparte: dos puntos
+  opcionales nuevos, `Landmark::Top` («el punto más alto») y
+  `Landmark::Sole` («la planta del pie, sin calzado»). Se piden justo después
+  de la coronilla y el suelo, así que el camino corto es: coronilla, suelo,
+  punto más alto, Intro.
+- Con `Sole`, el cuerpo se mide de la coronilla a la planta: la estatura, las
+  cabezas y todas las alturas de la ficha pasan a referirse a la planta, y el
+  suelo solo aporta el extra del calzado.
+- Valores nuevos: altura total, extra de arriba y extra de abajo.
+- La ficha sigue contando como longitud por su estatura (la del cuerpo), y
+  esa es la que se usa al calibrar a partir de la medida.
+- El orden de la guía deja de coincidir con el orden canónico de los puntos
+  (los bits del archivo no cambian).
+- Una ficha que usa los puntos nuevos exige la versión 4 del `.lum`; las
+  demás se siguen guardando como v3.
+
+**Núcleo (`medidas-core`)**
+
+- [ ] `Landmark::Top` y `Landmark::Sole`; orden de la guía separado del
+      orden canónico; textos de los puntos revisados.
+- [ ] Eje del cuerpo coronilla→planta cuando hay `Sole`; todo lo existente
+      se mide sobre él.
+- [ ] Altura total, extra de arriba y extra de abajo, con margen; filas
+      nuevas en la lectura y texto resumido con la altura total.
+- [ ] La referencia desde la medida y la transferencia de escala usan la
+      estatura del cuerpo.
+- [ ] `.lum` versión 4: la versión mínima depende de los puntos usados;
+      v1, v2 y v3 se siguen abriendo; fixture v3 real.
+- [ ] Tests: geometría con y sin cada extra, extras mal colocados, márgenes,
+      `Editor`, ida y vuelta `.lum`, registros dañados.
+
+**Interfaz (`medidas-gtk`)**
+
+- [ ] La guía pide los puntos nuevos en su sitio («Ficha · 3 de 12…») y se
+      pueden saltar.
+- [ ] Trazos: prolongaciones del eje hasta el punto más alto y hasta el
+      suelo, con sus marcas; vista previa incluida. Con tests.
+- [ ] La tabla del inspector muestra las filas nuevas.
+- [ ] Tests de interfaz: camino corto (coronilla, suelo, punto más alto,
+      Intro) y ficha con los doce puntos.
+
+**Cierre**
+
+- [ ] Verificación independiente (verificador).
+- [ ] `CLAUDE.md` al día.
+- [ ] Pull request abierto.
 
 ## 4. Contorno estimado (busto, cintura, cadera)
 
