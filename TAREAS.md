@@ -25,7 +25,7 @@ sesiones y para ver de un vistazo qué falta.
 | 5 | Comparativa entre personajes | Hecha | #11 |
 | 6 | Líneas guía y niveles | Hecha | #12 |
 | 7 | Círculo/elipse y división de segmentos | Hecha | #13 |
-| 8 | Exportar la ficha | Hecha | — |
+| 8 | Exportar la ficha | Hecha | #14 |
 
 Fuera de esta lista, ya previsto en `AGENTS.md`: corrección de perspectiva
 (homografía, puntos de fuga, datos de cámara).
