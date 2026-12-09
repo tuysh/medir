@@ -108,6 +108,12 @@ La sesión principal es **solo orquestadora**: planifica, reparte, integra y dec
 | `puntual-haiku` | Haiku 5.5 | Tareas muy concretas y pequeñas: renombrar, ajustar un texto, un cambio de una línea, buscar un dato. |
 | `verificador-opus` | Opus 5.5 | Revisa lo que entregan los codificadores y escribe/ejecuta tests. No implementa funcionalidades. |
 
+Commits y pull requests:
+
+- Mensaje de commit `área: descripción`, en español. Termina con la etiqueta del kernel de Linux para commits asistidos por IA, una línea por modelo que haya escrito código: `Assisted-by: Claude:<id-del-modelo>` (p. ej. `Assisted-by: Claude:claude-opus-5-5`). Sin `Co-Authored-By` y sin `Signed-off-by` (ese solo lo añade una persona).
+- Sin URL de la sesión, ni en los commits ni en la descripción de los pull requests.
+- Un pull request por función de `TAREAS.md`, en borrador hasta que esté completa.
+
 Pautas de orquestación:
 
 - Cada encargo debe ser autosuficiente: objetivo, archivos implicados, capa a la que pertenece, criterio de terminado. El subagente no ve la conversación.
