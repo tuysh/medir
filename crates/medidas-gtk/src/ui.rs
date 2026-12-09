@@ -32,7 +32,7 @@ use crate::hit::{self, Owner};
 use crate::inspector::Inspector;
 use crate::paint::{self, cursor_name};
 use crate::sidebar::Sidebar;
-use crate::state::{Drag, State, Tool};
+use crate::state::{default_girth_zone, Drag, State, Tool};
 use crate::view::{clamp_to_image, is_double_click, Click};
 
 /// Aviso temporal en la propia ventana (con «Deshacer» opcional).
@@ -428,8 +428,23 @@ impl Ui {
             let Some(img) = st.active else { return };
             let points = std::mem::take(&mut st.pending);
             st.last_click = None;
-            let result = Shape::from_points(kind, points)
-                .and_then(|shape| st.editor.add_measurement(img, shape));
+            // Un contorno nuevo nace ya con la primera zona que falta.
+            let zone = (kind == ToolKind::Girth).then(|| {
+                default_girth_zone(
+                    st.active_image()
+                        .into_iter()
+                        .flat_map(|i| i.measurements())
+                        .filter_map(|m| match m.shape() {
+                            Shape::Girth(g) => Some(g.zone()),
+                            _ => None,
+                        }),
+                )
+            });
+            let shape = match (zone, points.as_slice()) {
+                (Some(zone), [a, b]) => Shape::girth(*a, *b, zone, None),
+                _ => Shape::from_points(kind, points),
+            };
+            let result = shape.and_then(|shape| st.editor.add_measurement(img, shape));
             match result {
                 Ok(id) => {
                     st.selection = Some(Owner::Measurement(id));
@@ -695,6 +710,10 @@ fn hint_for(st: &State) -> String {
                 l.name()
             ),
             None => "Ficha: lista".to_owned(),
+        },
+        Tool::Measure(ToolKind::Girth) => match st.pending.len() {
+            0 => "Contorno: marca un borde del cuerpo".to_owned(),
+            _ => "Contorno: marca el borde opuesto, a la misma altura".to_owned(),
         },
         Tool::Measure(ToolKind::HeadRuler) => match st.pending.len() {
             0 => "Regla de cabezas: marca la coronilla".to_owned(),

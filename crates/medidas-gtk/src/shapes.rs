@@ -43,9 +43,7 @@ pub fn outline(shape: &Shape) -> Vec<Stroke> {
         Shape::Distance(_) | Shape::Polyline(_) | Shape::Angle(_) => {
             vec![Stroke::main(shape.points().to_vec())]
         }
-        // TODO(contorno, UI): trazo provisional, solo el segmento del ancho
-        // (falta el óvalo que sugiere el contorno).
-        Shape::Girth(_) => vec![Stroke::main(shape.points().to_vec())],
+        Shape::Girth(_) => girth_outline(shape.points()),
         Shape::Projected(p) => {
             let [a, b] = [p.points()[0], p.points()[1]];
             let corner = projected_corner(p.axis(), a, b);
@@ -214,12 +212,90 @@ fn sheet_outline(s: &Sheet) -> Vec<Stroke> {
     out
 }
 
+/// Puntos con los que se aproxima el óvalo del contorno.
+const OVAL_POINTS: usize = 32;
+/// Semieje menor del óvalo, en fracción del ancho.
+const OVAL_MINOR: f64 = 0.18;
+
+struct Oval {
+    center: Point,
+    /// Eje mayor unitario.
+    u: (f64, f64),
+    /// Perpendicular unitaria que apunta hacia arriba en la imagen.
+    n: (f64, f64),
+    /// Semiejes mayor y menor.
+    a: f64,
+    b: f64,
+}
+
+/// Geometría del óvalo de un contorno: centro, eje mayor unitario y
+/// perpendicular que apunta hacia arriba en la imagen, semieje mayor y
+/// semieje menor. `None` si el ancho es nulo.
+fn girth_oval(pts: &[Point]) -> Option<Oval> {
+    let [a, b] = [pts[0], pts[1]];
+    let (dx, dy) = (b.x - a.x, b.y - a.y);
+    let w = dx.hypot(dy);
+    if w <= 1e-9 {
+        return None;
+    }
+    let u = (dx / w, dy / w);
+    let mut n = (-u.1, u.0);
+    if n.1 > 0.0 || (n.1 == 0.0 && n.0 > 0.0) {
+        n = (-n.0, -n.1);
+    }
+    let center = Point::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0);
+    Some(Oval {
+        center,
+        u,
+        n,
+        a: w / 2.0,
+        b: w * OVAL_MINOR,
+    })
+}
+
+/// Contorno estimado: el segmento del ancho y, cerrado, el óvalo (elipse de
+/// eje mayor el segmento) que sugiere el contorno. Con ancho nulo, solo el
+/// segmento.
+fn girth_outline(pts: &[Point]) -> Vec<Stroke> {
+    let mut out = vec![Stroke::main(pts.to_vec())];
+    if let Some(Oval {
+        center: c,
+        u,
+        n,
+        a,
+        b,
+    }) = girth_oval(pts)
+    {
+        let oval = (0..OVAL_POINTS)
+            .map(|i| {
+                let t = std::f64::consts::TAU * i as f64 / OVAL_POINTS as f64;
+                let (x, y) = (t.cos() * a, t.sin() * b);
+                Point::new(c.x + u.0 * x + n.0 * y, c.y + u.1 * x + n.1 * y)
+            })
+            .collect();
+        out.push(Stroke {
+            points: oval,
+            guide: false,
+            closed: true,
+        });
+    }
+    out
+}
+
+/// Extremo superior del óvalo (la etiqueta se dibuja encima del ancla).
+fn girth_top(pts: &[Point]) -> Point {
+    match girth_oval(pts) {
+        Some(o) => Point::new(o.center.x + o.n.0 * o.b, o.center.y + o.n.1 * o.b),
+        None => Point::new((pts[0].x + pts[1].x) / 2.0, (pts[0].y + pts[1].y) / 2.0),
+    }
+}
+
 /// Dónde anclar la etiqueta con el valor.
 pub fn label_anchor(shape: &Shape) -> Option<Point> {
     let mid = |a: Point, b: Point| Point::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0);
     match shape {
-        // TODO(contorno, UI): ancla provisional en el centro del ancho.
-        Shape::Distance(_) | Shape::Projected(_) | Shape::Girth(_) => {
+        Shape::Girth(_) => Some(girth_top(shape.points())),
+        Shape::Distance(_) | Shape::Projected(_) => {
             let main = outline(shape).into_iter().next()?;
             Some(mid(main.points[0], main.points[1]))
         }
@@ -700,5 +776,82 @@ mod sheet_tests {
             guides(&o)[0].points,
             vec![Point::new(130.0, 200.0), Point::new(100.0, 200.0)]
         );
+    }
+}
+
+#[cfg(test)]
+mod girth_tests {
+    use super::*;
+
+    fn girth(a: (f64, f64), b: (f64, f64)) -> Shape {
+        Shape::from_points(
+            medidas_core::ToolKind::Girth,
+            vec![Point::new(a.0, a.1), Point::new(b.0, b.1)],
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn horizontal_girth_has_segment_and_a_closed_symmetric_oval() {
+        let s = girth((0.0, 100.0), (100.0, 100.0));
+        let o = outline(&s);
+        assert_eq!(o.len(), 2);
+        assert!(!o[0].closed && !o[0].guide);
+        assert_eq!(o[0].points.len(), 2);
+        let oval = &o[1];
+        assert!(oval.closed && !oval.guide);
+        assert_eq!(oval.points.len(), OVAL_POINTS);
+        let xs = oval.points.iter().map(|p| p.x);
+        let ys = oval.points.iter().map(|p| p.y);
+        let (xmin, xmax) = (
+            xs.clone().fold(f64::MAX, f64::min),
+            xs.fold(f64::MIN, f64::max),
+        );
+        let (ymin, ymax) = (
+            ys.clone().fold(f64::MAX, f64::min),
+            ys.fold(f64::MIN, f64::max),
+        );
+        assert!(xmin.abs() < 1e-9 && (xmax - 100.0).abs() < 1e-9);
+        // Semieje menor 0,18 × 100 = 18, centrado en y = 100.
+        assert!((ymin - 82.0).abs() < 1e-9 && (ymax - 118.0).abs() < 1e-9);
+        // Simétrico respecto al centro.
+        for i in 0..OVAL_POINTS / 2 {
+            let (p, q) = (oval.points[i], oval.points[i + OVAL_POINTS / 2]);
+            assert!((p.x + q.x - 100.0).abs() < 1e-9 && (p.y + q.y - 200.0).abs() < 1e-9);
+        }
+        assert_eq!(label_anchor(&s), Some(Point::new(50.0, 82.0)));
+    }
+
+    #[test]
+    fn tilted_girth_oval_follows_the_segment_and_label_stays_above() {
+        let s = girth((0.0, 0.0), (60.0, 80.0));
+        let o = outline(&s);
+        let center = Point::new(30.0, 40.0);
+        // Todos los puntos cumplen la ecuación de la elipse girada.
+        let (u, n) = ((0.6, 0.8), (-0.8, 0.6));
+        for p in &o[1].points {
+            let (dx, dy) = (p.x - center.x, p.y - center.y);
+            let (x, y) = (dx * u.0 + dy * u.1, dx * n.0 + dy * n.1);
+            let k = (x / 50.0).powi(2) + (y / 18.0).powi(2);
+            assert!((k - 1.0).abs() < 1e-9, "fuera de la elipse: {k}");
+        }
+        // Ancla: extremo del semieje menor que mira hacia arriba.
+        let anchor = label_anchor(&s).unwrap();
+        assert!(anchor.y < center.y);
+        assert!((anchor.distance_to(center) - 18.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn vertical_girth_anchor_is_on_the_axis_side_and_degenerate_has_only_segment() {
+        let s = girth((10.0, 0.0), (10.0, 50.0));
+        assert_eq!(outline(&s).len(), 2);
+        let a = label_anchor(&s).unwrap();
+        assert!((a.distance_to(Point::new(10.0, 25.0)) - 9.0).abs() < 1e-9);
+        let d = girth((5.0, 5.0), (5.0, 5.0));
+        let o = outline(&d);
+        assert_eq!(o.len(), 1);
+        assert_eq!(label_anchor(&d), Some(Point::new(5.0, 5.0)));
+        assert!(!is_length(&s));
+        assert_eq!(unit_segment(&s), None);
     }
 }

@@ -265,15 +265,15 @@ el contorno.
 
 **Interfaz (`medidas-gtk`)**
 
-- [ ] Herramienta en la paleta: icono, atajo `N`, textos de ayuda.
-- [ ] Zona por defecto según lo que falte en la imagen (busto → cintura →
+- [x] Herramienta en la paleta: icono, atajo `N`, textos de ayuda.
+- [x] Zona por defecto según lo que falte en la imagen (busto → cintura →
       cadera → extremidad), para sacar B-C-C con tres pares de clics.
-- [ ] Trazos: segmento del ancho y óvalo que sugiere el contorno; con tests.
-- [ ] Inspector: zona, origen de la profundidad (supuesta o medida
+- [x] Trazos: segmento del ancho y óvalo que sugiere el contorno; con tests.
+- [x] Inspector: zona, origen de la profundidad (supuesta o medida
       enlazada), ancho y profundidad usados, y aviso de que es una
       estimación.
-- [ ] Línea B-C-C en el inspector.
-- [ ] Tests de interfaz: crear, cambiar zona, enlazar profundidad, deshacer.
+- [x] Línea B-C-C en el inspector.
+- [x] Tests de interfaz: crear, cambiar zona, enlazar profundidad, deshacer.
 
 **Cierre**
 

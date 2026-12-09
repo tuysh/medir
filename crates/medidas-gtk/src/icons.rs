@@ -245,16 +245,18 @@ fn draw(cr: &cairo::Context, tool: Tool, w: f64, h: f64, c: &gdk::RGBA) {
             line(&[(4.0, 9.0), (6.5, 6.5), (13.5, 6.5), (16.0, 9.0)]);
             line(&[(6.5, 17.5), (10.0, 11.0), (13.5, 17.5)]);
         }
-        // TODO(contorno, UI): icono provisional, un óvalo con su ancho.
         Tool::Measure(ToolKind::Girth) => {
             let _ = cr.save();
             cr.translate(10.0, 10.0);
-            cr.scale(1.0, 0.6);
+            cr.scale(1.0, 0.5);
             cr.new_sub_path();
             cr.arc(0.0, 0.0, 7.5, 0.0, 2.0 * PI);
             let _ = cr.restore();
             let _ = cr.stroke();
+            // Su ancho, con topes en los bordes.
             line(&[(2.5, 10.0), (17.5, 10.0)]);
+            line(&[(2.5, 7.5), (2.5, 12.5)]);
+            line(&[(17.5, 7.5), (17.5, 12.5)]);
         }
         Tool::Measure(ToolKind::Ratio) => {
             dot(10.0, 4.5);

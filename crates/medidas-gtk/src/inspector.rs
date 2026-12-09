@@ -10,13 +10,24 @@ use std::rc::Rc;
 
 use gtk::glib;
 use gtk::prelude::*;
-use medidas_core::{Canon, MeasurementId, Reading, ReferenceId, Shape, Unit};
+use medidas_core::{Canon, Estimate, GirthZone, MeasurementId, Reading, ReferenceId, Shape, Unit};
 
 use crate::hit::Owner;
 use crate::icons::{icon_button, Icon};
 use crate::shapes::{is_length, unit_segment};
 use crate::state::Tool;
 use crate::ui::Ui;
+
+/// Widgets del panel de un contorno seleccionado (se crean al seleccionarlo
+/// y se actualizan en sitio).
+#[derive(Clone)]
+struct GirthWidgets {
+    zone_drop: gtk::DropDown,
+    depth_drop: gtk::DropDown,
+    depth_model: gtk::StringList,
+    width_line: gtk::Label,
+    depth_line: gtk::Label,
+}
 
 pub struct Inspector {
     pub root: gtk::ScrolledWindow,
@@ -31,6 +42,13 @@ pub struct Inspector {
     pub meas_list: gtk::ListBox,
     pub meas_ids: RefCell<Vec<MeasurementId>>,
     pub sel_box: gtk::Box,
+    /// Resumen busto-cintura-cadera de la imagen (oculto si no hay).
+    pub bwh: gtk::Label,
+    girth: RefCell<Option<GirthWidgets>>,
+    /// Textos del desplegable de profundidad y la medida de cada opción
+    /// (`None` = supuesta).
+    girth_labels: RefCell<Vec<String>>,
+    girth_depth_ids: RefCell<Vec<Option<MeasurementId>>>,
     /// Medida para la que está construido `sel_box` (y si admite definir
     /// unidad); `None` si está vacío.
     sel_key: Cell<Option<(MeasurementId, bool)>>,
@@ -63,6 +81,7 @@ enum Panel {
     },
     HeadRuler,
     Sheet,
+    Girth,
 }
 
 fn set_text_if_changed(label: &gtk::Label, text: &str) {
@@ -111,6 +130,9 @@ impl Inspector {
         content.append(&unit_row);
 
         content.append(&heading("Medidas"));
+        let bwh = note("");
+        bwh.set_visible(false);
+        content.append(&bwh);
         let meas_list = gtk::ListBox::new();
         meas_list.set_selection_mode(gtk::SelectionMode::Single);
         meas_list.add_css_class("boxed-list");
@@ -140,6 +162,10 @@ impl Inspector {
             meas_list,
             meas_ids: RefCell::new(Vec::new()),
             sel_box,
+            bwh,
+            girth: RefCell::new(None),
+            girth_labels: RefCell::new(Vec::new()),
+            girth_depth_ids: RefCell::new(Vec::new()),
             sel_key: Cell::new(None),
         }
     }
@@ -270,6 +296,7 @@ impl Ui {
         self.update_references(rebuild);
         self.update_units(rebuild);
         self.update_measurements(rebuild);
+        self.update_bwh();
         self.updating.set(false);
         self.sync_selection_with(rebuild);
     }
@@ -432,6 +459,8 @@ impl Ui {
     pub fn update_measurement_texts(&self, names: bool) {
         self.update_measurement_rows(names);
         self.update_sheet_panel();
+        self.update_girth_panel();
+        self.update_bwh();
     }
 
     fn update_measurement_rows(&self, names: bool) {
@@ -662,6 +691,7 @@ impl Ui {
                     img.measurement(id).and_then(|m| match m.shape() {
                         Shape::HeadRuler(_) => Some((id, m.name().to_owned(), Panel::HeadRuler)),
                         Shape::Sheet(_) => Some((id, m.name().to_owned(), Panel::Sheet)),
+                        Shape::Girth(_) => Some((id, m.name().to_owned(), Panel::Girth)),
                         s if is_length(s) => Some((
                             id,
                             m.name().to_owned(),
@@ -690,6 +720,8 @@ impl Ui {
                     }
                 } else if *panel == Panel::Sheet {
                     self.update_sheet_panel();
+                } else if *panel == Panel::Girth {
+                    self.update_girth_panel();
                 } else if let Some((canon_drop, result)) = estimate_widgets(sel_box) {
                     // El resultado de «Estimar» sigue a la medida (edición,
                     // calibración, unidad, deshacer…).
@@ -702,6 +734,7 @@ impl Ui {
             return;
         }
         insp.sel_key.set(key);
+        *insp.girth.borrow_mut() = None;
         while let Some(child) = sel_box.first_child() {
             sel_box.remove(&child);
         }
@@ -710,6 +743,10 @@ impl Ui {
         };
         sel_box.append(&heading(&format!("«{name}»")));
 
+        if panel == Panel::Girth {
+            self.build_girth_panel(id);
+            return;
+        }
         if panel == Panel::Sheet {
             // Título, canon más parecido, aviso de error y tabla (la
             // tabla se actualiza en sitio, ver `update_sheet_panel`).
@@ -805,6 +842,220 @@ impl Ui {
                 }
             }
         ));
+    }
+
+    /// Línea «B-C-C: 84-58-86 cm» bajo «Medidas».
+    fn update_bwh(&self) {
+        let text = {
+            let st = self.state.borrow();
+            st.active
+                .and_then(|img| st.editor.document().bwh(img).ok())
+                .filter(|b| !b.is_empty())
+                .map(|b| format!("B-C-C: {b}"))
+        };
+        let label = &self.inspector.bwh;
+        set_text_if_changed(label, text.as_deref().unwrap_or(""));
+        label.set_visible(text.is_some());
+    }
+
+    /// Panel de un contorno: zona, origen de la profundidad, valores usados
+    /// y aviso de que es una estimación.
+    fn build_girth_panel(self: &Rc<Self>, id: MeasurementId) {
+        let sel_box = &self.inspector.sel_box;
+        let row = |name: &str, drop: &gtk::DropDown, stacked: bool| {
+            // La profundidad lleva nombres de medida largos: su etiqueta va
+            // encima para dejarle todo el ancho.
+            let orientation = if stacked {
+                gtk::Orientation::Vertical
+            } else {
+                gtk::Orientation::Horizontal
+            };
+            let row = gtk::Box::new(orientation, if stacked { 2 } else { 8 });
+            let label = gtk::Label::new(Some(name));
+            label.set_xalign(0.0);
+            drop.set_hexpand(true);
+            row.append(&label);
+            row.append(drop);
+            row
+        };
+        let zones: Vec<&str> = GirthZone::ALL.iter().map(|z| z.name()).collect();
+        let zone_drop = gtk::DropDown::from_strings(&zones);
+        let depth_model = gtk::StringList::new(&[]);
+        let depth_drop = gtk::DropDown::new(Some(depth_model.clone()), gtk::Expression::NONE);
+        for d in [&zone_drop, &depth_drop] {
+            crate::dropdown::release_pointer_when_list_closes(d);
+        }
+        depth_drop.set_factory(Some(&ellipsized_factory()));
+        sel_box.append(&row("Zona", &zone_drop, false));
+        sel_box.append(&row("Profundidad", &depth_drop, true));
+        let width_line = note("");
+        let depth_line = note("");
+        sel_box.append(&width_line);
+        sel_box.append(&depth_line);
+        sel_box.append(&note(
+            "Es una estimación: una imagen plana no contiene el contorno.",
+        ));
+        self.inspector.girth_labels.borrow_mut().clear();
+        self.inspector.girth_depth_ids.borrow_mut().clear();
+        *self.inspector.girth.borrow_mut() = Some(GirthWidgets {
+            zone_drop: zone_drop.clone(),
+            depth_drop: depth_drop.clone(),
+            depth_model,
+            width_line,
+            depth_line,
+        });
+        self.update_girth_panel();
+        zone_drop.connect_selected_notify(glib::clone!(
+            #[weak(rename_to = ui)]
+            self,
+            move |d| ui.girth_zone_changed(id, d.selected())
+        ));
+        depth_drop.connect_selected_notify(glib::clone!(
+            #[weak(rename_to = ui)]
+            self,
+            move |d| ui.girth_depth_changed(id, d.selected())
+        ));
+    }
+
+    fn girth_zone_changed(self: &Rc<Self>, id: MeasurementId, index: u32) {
+        if self.updating.get() {
+            return;
+        }
+        let Some(zone) = GirthZone::ALL.get(index as usize).copied() else {
+            return;
+        };
+        let result = {
+            let mut st = self.state.borrow_mut();
+            match st.active {
+                Some(img) => st.editor.set_girth_zone(img, id, zone),
+                None => return,
+            }
+        };
+        if let Err(e) = result {
+            self.toast(&format!("No se pudo cambiar la zona: {e}"));
+        }
+        // Aplazado: el desplegable está en medio de su propio manejador.
+        self.refresh_later();
+    }
+
+    fn girth_depth_changed(self: &Rc<Self>, id: MeasurementId, index: u32) {
+        if self.updating.get() {
+            return;
+        }
+        let depth = self
+            .inspector
+            .girth_depth_ids
+            .borrow()
+            .get(index as usize)
+            .copied();
+        let Some(depth) = depth else { return };
+        let result = {
+            let mut st = self.state.borrow_mut();
+            match st.active {
+                Some(img) => st.editor.set_girth_depth(img, id, depth),
+                None => return,
+            }
+        };
+        if let Err(e) = result {
+            self.toast(&format!("No se pudo usar esa medida como profundidad: {e}"));
+        }
+        self.refresh_later();
+    }
+
+    /// Pone al día en sitio el panel del contorno seleccionado: selección de
+    /// los desplegables (y la lista de profundidades si cambió el conjunto
+    /// de candidatas) y las líneas de valores.
+    fn update_girth_panel(&self) {
+        let insp = &self.inspector;
+        let Some(w) = insp.girth.borrow().clone() else {
+            return;
+        };
+        let Some((id, _)) = insp.sel_key.get() else {
+            return;
+        };
+        struct Data {
+            zone: GirthZone,
+            depth: Option<MeasurementId>,
+            assumed: Estimate,
+            candidates: Vec<(MeasurementId, String)>,
+            width: String,
+            depth_text: Option<String>,
+        }
+        let data = {
+            let st = self.state.borrow();
+            let (Some(active), Some(img)) = (st.active, st.active_image()) else {
+                return;
+            };
+            let Some(Shape::Girth(g)) = img.measurement(id).map(|m| m.shape()) else {
+                return;
+            };
+            let doc = st.editor.document();
+            let mut candidates = Vec::new();
+            for other in doc.images() {
+                for m in other.measurements() {
+                    if m.id() == id || !(is_length(m.shape()) || Some(m.id()) == g.depth()) {
+                        continue;
+                    }
+                    let label = if other.id() == active {
+                        truncate(m.name(), 28)
+                    } else {
+                        truncate(&format!("{} · {}", other.name(), m.name()), 36)
+                    };
+                    candidates.push((m.id(), label));
+                }
+            }
+            let (width, depth_text) = match doc.evaluate(active, id) {
+                Ok(Reading::Girth(r)) => (
+                    format!("Ancho: {}", r.width),
+                    Some(format!(
+                        "Profundidad: {}{}",
+                        r.depth,
+                        if r.depth_assumed { " (supuesta)" } else { "" }
+                    )),
+                ),
+                Ok(_) => (String::new(), None),
+                Err(e) => (format!("No se puede calcular: {e}"), None),
+            };
+            Data {
+                zone: g.zone(),
+                depth: g.depth(),
+                assumed: g.zone().assumed_depth_ratio(),
+                candidates,
+                width,
+                depth_text,
+            }
+        };
+
+        let prev = self.updating.replace(true);
+        let zone = GirthZone::ALL
+            .iter()
+            .position(|z| *z == data.zone)
+            .unwrap_or(0) as u32;
+        if w.zone_drop.selected() != zone {
+            w.zone_drop.set_selected(zone);
+        }
+        let mut labels = vec![format!(
+            "Supuesta (≈ {} × ancho)",
+            number_es(data.assumed.value)
+        )];
+        labels.extend(data.candidates.iter().map(|(_, l)| l.clone()));
+        if *insp.girth_labels.borrow() != labels {
+            let refs: Vec<&str> = labels.iter().map(String::as_str).collect();
+            w.depth_model.splice(0, w.depth_model.n_items(), &refs);
+            *insp.girth_labels.borrow_mut() = labels;
+        }
+        let mut ids = vec![None];
+        ids.extend(data.candidates.iter().map(|(m, _)| Some(*m)));
+        let selected = ids.iter().position(|m| *m == data.depth).unwrap_or(0) as u32;
+        *insp.girth_depth_ids.borrow_mut() = ids;
+        if w.depth_drop.selected() != selected {
+            w.depth_drop.set_selected(selected);
+        }
+        set_text_if_changed(&w.width_line, &data.width);
+        w.width_line.set_visible(!data.width.is_empty());
+        set_text_if_changed(&w.depth_line, data.depth_text.as_deref().unwrap_or(""));
+        w.depth_line.set_visible(data.depth_text.is_some());
+        self.updating.set(prev);
     }
 
     /// Pone al día el panel de la ficha seleccionada, en sitio: la línea
@@ -965,4 +1216,54 @@ impl Ui {
         // Aplazado: el botón está dentro del panel que puede reconstruirse.
         self.refresh_later();
     }
+}
+
+/// `0,76`: dos decimales sin ceros sobrantes y con coma.
+fn number_es(v: f64) -> String {
+    format!("{v:.2}")
+        .trim_end_matches('0')
+        .trim_end_matches('.')
+        .replace('.', ",")
+}
+
+/// Recorta con «…» a `max` caracteres.
+fn truncate(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        text.to_owned()
+    } else {
+        let cut: String = text.chars().take(max.saturating_sub(1)).collect();
+        format!("{}…", cut.trim_end())
+    }
+}
+
+/// Fábrica de elementos de un desplegable de cadenas cuyo texto se recorta
+/// con «…»: un nombre largo no ensancha el panel.
+fn ellipsized_factory() -> gtk::SignalListItemFactory {
+    let factory = gtk::SignalListItemFactory::new();
+    factory.connect_setup(|_, item| {
+        let Some(item) = item.downcast_ref::<gtk::ListItem>() else {
+            return;
+        };
+        let label = gtk::Label::new(None);
+        label.set_xalign(0.0);
+        label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        label.set_width_chars(1);
+        label.set_max_width_chars(26);
+        item.set_child(Some(&label));
+    });
+    factory.connect_bind(|_, item| {
+        let Some(item) = item.downcast_ref::<gtk::ListItem>() else {
+            return;
+        };
+        let text = item
+            .item()
+            .and_downcast::<gtk::StringObject>()
+            .map(|s| s.string())
+            .unwrap_or_default();
+        if let Some(label) = item.child().and_downcast::<gtk::Label>() {
+            label.set_text(&text);
+            label.set_tooltip_text(Some(&text));
+        }
+    });
+    factory
 }
