@@ -729,9 +729,12 @@ fn sheet_through_the_editor() {
     assert_eq!(rows.len(), SheetReading::ROWS);
     assert_eq!(rows[0].0, "Estatura");
     assert_eq!(rows[0].1.unwrap().to_string(), "400,0 cm");
+    // Sin punto más alto ni planta, solo faltan la altura total y los
+    // extras.
+    const EXTRAS: [&str; 3] = ["Altura total", "Extra de arriba", "Extra de abajo"];
     assert!(rows
         .iter()
-        .all(|(label, v)| !label.is_empty() && v.is_some()));
+        .all(|(label, v)| !label.is_empty() && v.is_some() != EXTRAS.contains(label)));
     let labels: Vec<&str> = rows.iter().map(|(l, _)| *l).collect();
     let mut unique = labels.clone();
     unique.sort_unstable();
@@ -795,7 +798,136 @@ fn sheet_without_chin_shows_only_its_stature() {
     assert_eq!(reading.to_string(), "800,0 px");
     let Reading::Sheet(r) = reading else { panic!() };
     assert_eq!((r.head, r.heads, r.shoulders_in_heads), (None, None, None));
-    assert_eq!(r.rows().iter().filter(|(_, v)| v.is_none()).count(), 3);
+    // Cabeza, cabezas y hombros en cabezas; altura total y los dos extras.
+    assert_eq!(r.rows().iter().filter(|(_, v)| v.is_none()).count(), 6);
+}
+
+/// [`sheet_points`] con punto más alto 60 px sobre la coronilla y tacón de
+/// 40 px: cuerpo de 800 px (coronilla→planta), altura total 900 px.
+fn sheet_points_with_extras() -> Vec<(Landmark, Point)> {
+    let mut pts = sheet_points();
+    pts[1].1 = p(100.0, 840.0); // suelo
+    pts.push((Landmark::Top, p(100.0, -60.0)));
+    pts.push((Landmark::Sole, p(100.0, 800.0)));
+    pts
+}
+
+#[test]
+fn sheet_with_extras_through_the_editor() {
+    let (mut ed, img) = editor_with_image();
+    ed.set_marking_error(0.0).unwrap();
+    // 2 px = 1 cm.
+    ed.add_reference(
+        img,
+        ReferenceSource::CharacterHeight,
+        vec![p(500.0, 0.0), p(500.0, 400.0)],
+        cm(200.0),
+    )
+    .unwrap();
+    ed.set_display_unit(img, Unit::Length(LengthUnit::Centimeter))
+        .unwrap();
+    let sheet = ed
+        .add_measurement(img, Shape::sheet(&sheet_points_with_extras()).unwrap())
+        .unwrap();
+    let r = sheet_reading(&ed, img, sheet);
+    assert!((r.stature.value - 400.0).abs() < 1e-9);
+    assert!((r.total_height.unwrap().value - 450.0).abs() < 1e-9);
+    assert!((r.top_extra.unwrap().value - 30.0).abs() < 1e-9);
+    assert!((r.bottom_extra.unwrap().value - 20.0).abs() < 1e-9);
+    // Pierna y cabezas respecto a la planta.
+    assert!((r.leg.unwrap().value - 200.0).abs() < 1e-9);
+    assert_eq!(r.heads, Some(Estimate::exact(8.0)));
+    assert!(r.rows().iter().all(|(_, v)| v.is_some()));
+    assert_eq!(
+        ed.document().evaluate(img, sheet).unwrap().to_string(),
+        "400,0 cm · total 450,0 cm · 8,00 cabezas"
+    );
+
+    // Mover el punto más alto (un arrastre = un paso), deshacer y rehacer.
+    let top = match ed
+        .document()
+        .image(img)
+        .unwrap()
+        .measurement(sheet)
+        .unwrap()
+        .shape()
+    {
+        Shape::Sheet(s) => s.index_of(Landmark::Top).unwrap(),
+        _ => unreachable!(),
+    };
+    ed.move_point(img, sheet, top, p(100.0, -40.0)).unwrap();
+    ed.move_point(img, sheet, top, p(100.0, -20.0)).unwrap();
+    ed.finish_gesture();
+    let r = sheet_reading(&ed, img, sheet);
+    assert!((r.top_extra.unwrap().value - 10.0).abs() < 1e-9);
+    assert!((r.total_height.unwrap().value - 430.0).abs() < 1e-9);
+    assert!((r.stature.value - 400.0).abs() < 1e-9);
+    // Por debajo de la coronilla: ese extra sale vacío, el resto sigue.
+    ed.move_point(img, sheet, top, p(100.0, 50.0)).unwrap();
+    ed.finish_gesture();
+    let r = sheet_reading(&ed, img, sheet);
+    assert_eq!(r.top_extra, None);
+    assert!((r.total_height.unwrap().value - 420.0).abs() < 1e-9);
+    ed.undo().unwrap();
+    assert!((sheet_reading(&ed, img, sheet).top_extra.unwrap().value - 10.0).abs() < 1e-9);
+    ed.undo().unwrap();
+    assert!((sheet_reading(&ed, img, sheet).top_extra.unwrap().value - 30.0).abs() < 1e-9);
+    ed.redo().unwrap();
+    assert!((sheet_reading(&ed, img, sheet).top_extra.unwrap().value - 10.0).abs() < 1e-9);
+    ed.undo().unwrap();
+
+    // Cuenta como longitud por la estatura del cuerpo.
+    let doc = ed.document();
+    let q = doc.length_in(img, sheet, Unit::Pixel).unwrap();
+    assert_eq!(q.value, 800.0);
+    let head = distance(&mut ed, img, p(300.0, 0.0), p(300.0, 100.0));
+    let ratio = ed.add_measurement(img, Shape::ratio(sheet, head)).unwrap();
+    assert_eq!(
+        ed.document().evaluate(img, ratio).unwrap(),
+        Reading::Ratio(Estimate::exact(8.0))
+    );
+    assert_eq!(
+        ed.document().height_in_heads(sheet, sheet).unwrap(),
+        Estimate::exact(8.0)
+    );
+    let stature = ed
+        .document()
+        .estimate_stature(img, sheet, crate::domain::Canon::Realistic)
+        .unwrap();
+    assert!((stature.value - 375.0).abs() < 1e-9);
+
+    // Como referencia: el eje del cuerpo, coronilla→planta.
+    ed.clear_calibration(img).unwrap();
+    let r = ed
+        .add_reference_from_measurement(img, sheet, ReferenceSource::CharacterHeight, cm(160.0))
+        .unwrap();
+    let pts = ed
+        .document()
+        .image(img)
+        .unwrap()
+        .reference(r)
+        .unwrap()
+        .points()
+        .to_vec();
+    assert_eq!(pts, vec![p(100.0, 0.0), p(100.0, 800.0)]);
+    let r = sheet_reading(&ed, img, sheet);
+    assert!((r.stature.value - 160.0).abs() < 1e-9);
+    assert!((r.total_height.unwrap().value - 180.0).abs() < 1e-9);
+
+    // Transferencia de escala: lleva la estatura del cuerpo, no la total.
+    let b = ed.add_image("detalle", vec![1u8; 8], 100, 100).unwrap();
+    let t = ed
+        .transfer_scale(img, sheet, b, vec![p(0.0, 0.0), p(0.0, 80.0)])
+        .unwrap();
+    let len = ed
+        .document()
+        .image(b)
+        .unwrap()
+        .reference(t)
+        .unwrap()
+        .real_length()
+        .unwrap();
+    assert!((len.value() - 160.0).abs() < 1e-9);
 }
 
 #[test]
@@ -1389,14 +1521,46 @@ fn check_invariants(ed: &Editor, model: &Model, ctx: &str) {
                             .iter()
                             .all(|q| q.value.is_finite() && q.margin.is_finite())
                 }
-                Reading::Sheet(s) => s.rows().iter().all(|(_, v)| match v {
-                    None => true,
-                    Some(SheetValue::Length(q)) => q.value.is_finite() && q.margin.is_finite(),
-                    Some(SheetValue::Number(e)) => e.value.is_finite() && e.margin.is_finite(),
-                }),
+                Reading::Sheet(s) => {
+                    check_sheet_extras(&s, ctx);
+                    s.rows().iter().all(|(_, v)| match v {
+                        None => true,
+                        Some(SheetValue::Length(q)) => q.value.is_finite() && q.margin.is_finite(),
+                        Some(SheetValue::Number(e)) => e.value.is_finite() && e.margin.is_finite(),
+                    })
+                }
             };
             assert!(finite, "{ctx}: lectura no finita {reading:?}");
             let _ = reading.to_string();
+        }
+    }
+}
+
+/// Altura total = estatura + extras válidos (hay total si y solo si hay
+/// algún extra); extras no negativos; la altura total es al menos la
+/// estatura.
+fn check_sheet_extras(s: &SheetReading, ctx: &str) {
+    let top = s.top_extra.map_or(0.0, |q| q.value);
+    let bottom = s.bottom_extra.map_or(0.0, |q| q.value);
+    assert!(top >= 0.0 && bottom >= 0.0, "{ctx}: extra negativo {s:?}");
+    match s.total_height {
+        None => assert!(
+            s.top_extra.is_none() && s.bottom_extra.is_none(),
+            "{ctx}: extras sin altura total {s:?}"
+        ),
+        Some(total) => {
+            assert!(
+                s.top_extra.is_some() || s.bottom_extra.is_some(),
+                "{ctx}: altura total sin extras {s:?}"
+            );
+            let sum = s.stature.value + top + bottom;
+            let tol = 1e-6 * (1.0 + total.value.abs() + sum.abs());
+            assert!(
+                (total.value - sum).abs() <= tol,
+                "{ctx}: altura total {} ≠ {sum}",
+                total.value
+            );
+            assert!(total.margin >= 0.0, "{ctx}: margen {s:?}");
         }
     }
 }

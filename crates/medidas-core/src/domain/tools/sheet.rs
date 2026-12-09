@@ -7,13 +7,14 @@ use crate::domain::{DomainError, Estimate};
 ///
 /// El orden de las variantes es el orden canónico: el de [`Landmark::ALL`],
 /// el de los puntos guardados en [`Sheet`] y el del formato `.lum` (bit
-/// `i` de la máscara = `ALL[i]`), y también el orden en que la interfaz
-/// pide los puntos. No se reordena: añadir un punto nuevo va al final.
+/// `i` de la máscara = `ALL[i]`). No se reordena: añadir un punto nuevo va
+/// al final. El orden en que la interfaz pide los puntos es otro,
+/// [`Landmark::GUIDE`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Landmark {
-    /// Coronilla. Obligatorio.
+    /// Coronilla real (sin pelo ni sombrero). Obligatorio.
     Crown,
-    /// Suelo, a la altura de la planta de los pies. Obligatorio.
+    /// Suelo sobre el que se apoya (con calzado). Obligatorio.
     Ground,
     Chin,
     /// Un hombro (cualquiera).
@@ -27,13 +28,38 @@ pub enum Landmark {
     Waist,
     Crotch,
     Knee,
+    /// El punto más alto: pelo, cuernos, sombrero… Da el extra de arriba.
+    Top,
+    /// Planta del pie sin calzado, si lleva tacón o plataforma. Si está,
+    /// es la base del cuerpo en lugar del suelo y da el extra de abajo.
+    Sole,
 }
 
 impl Landmark {
     /// Todos, en orden canónico.
-    pub const ALL: [Landmark; 10] = [
+    pub const ALL: [Landmark; 12] = [
         Landmark::Crown,
         Landmark::Ground,
+        Landmark::Chin,
+        Landmark::ShoulderA,
+        Landmark::ShoulderB,
+        Landmark::Elbow,
+        Landmark::Wrist,
+        Landmark::Waist,
+        Landmark::Crotch,
+        Landmark::Knee,
+        Landmark::Top,
+        Landmark::Sole,
+    ];
+
+    /// Todos, en el orden en que la interfaz los pide: primero los que
+    /// definen las alturas (coronilla, suelo, punto más alto, planta) y
+    /// luego el resto de arriba abajo. No coincide con el canónico.
+    pub const GUIDE: [Landmark; 12] = [
+        Landmark::Crown,
+        Landmark::Ground,
+        Landmark::Top,
+        Landmark::Sole,
         Landmark::Chin,
         Landmark::ShoulderA,
         Landmark::ShoulderB,
@@ -61,8 +87,8 @@ impl Landmark {
     /// «la coronilla», «el codo de ese brazo»…
     pub const fn name(self) -> &'static str {
         match self {
-            Landmark::Crown => "la coronilla",
-            Landmark::Ground => "el suelo (planta de los pies)",
+            Landmark::Crown => "la coronilla (sin pelo ni sombrero)",
+            Landmark::Ground => "el suelo",
             Landmark::Chin => "el mentón",
             Landmark::ShoulderA => "un hombro",
             Landmark::ShoulderB => "el otro hombro",
@@ -71,6 +97,8 @@ impl Landmark {
             Landmark::Waist => "la cintura",
             Landmark::Crotch => "la entrepierna",
             Landmark::Knee => "la rodilla",
+            Landmark::Top => "el punto más alto (pelo, cuernos, sombrero)",
+            Landmark::Sole => "la planta del pie (si lleva tacón o plataforma)",
         }
     }
 
@@ -82,8 +110,13 @@ impl Landmark {
 }
 
 /// Ficha guiada del personaje: una sola medida con puntos del cuerpo con
-/// nombre ([`Landmark`]) de la que salen de una vez estatura, cabezas,
-/// alturas, segmentos y proporciones.
+/// nombre ([`Landmark`]) de la que salen de una vez estatura, altura total,
+/// cabezas, alturas, segmentos y proporciones.
+///
+/// **Eje del cuerpo**: de la coronilla a la base ([`Sheet::base`]: la
+/// planta del pie si está marcada, si no el suelo). La estatura es su
+/// longitud (la del cuerpo, sin extras) y es la que cuenta como longitud de
+/// la medida; todas las alturas se miden sobre él y respecto a la base.
 ///
 /// Se guarda compacta: una máscara de los puntos presentes y esos puntos en
 /// orden canónico, en una única asignación. `points()[i]` es el punto de
@@ -103,6 +136,9 @@ pub struct Sheet {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct SheetEstimates {
     pub stature: Estimate,
+    pub total_height: Option<Estimate>,
+    pub top_extra: Option<Estimate>,
+    pub bottom_extra: Option<Estimate>,
     pub head: Option<Estimate>,
     pub heads: Option<Estimate>,
     pub shoulder_width: Option<Estimate>,
@@ -187,14 +223,23 @@ impl Sheet {
         self.index_of(landmark).map(|i| self.points[i])
     }
 
+    /// Coronilla real: extremo superior del eje del cuerpo.
     pub fn crown(&self) -> Point {
         // Coronilla y suelo siempre están (los exige `new`) y son los dos
         // primeros en orden canónico.
         self.points[0]
     }
 
+    /// Suelo marcado (con calzado). No es necesariamente la base del
+    /// cuerpo: ver [`Sheet::base`].
     pub fn ground(&self) -> Point {
         self.points[1]
+    }
+
+    /// Base del cuerpo, extremo inferior de su eje: la planta del pie si
+    /// está marcada; si no, el suelo.
+    pub fn base(&self) -> Point {
+        self.point(Landmark::Sole).unwrap_or_else(|| self.ground())
     }
 
     /// Mueve el punto `index` (en el orden de [`Sheet::points`]).
@@ -202,16 +247,16 @@ impl Sheet {
         geometry::set_point(&mut self.points, index, p)
     }
 
-    /// Estatura en píxeles (longitud del eje coronilla→suelo). Siempre
-    /// definida, aunque el resto esté mal colocado.
+    /// Estatura del cuerpo en píxeles (longitud del eje coronilla→base).
+    /// Siempre definida, aunque el resto esté mal colocado.
     pub fn stature_px(&self) -> f64 {
-        self.crown().distance_to(self.ground())
+        self.crown().distance_to(self.base())
     }
 
     /// `[estatura, cabeza, cabezas]` como los da una [`HeadRuler`] con la
-    /// coronilla, el mentón y el suelo de la ficha (mismo cálculo y margen).
+    /// coronilla, el mentón y la base de la ficha (mismo cálculo y margen).
     /// Error si el eje es nulo, si falta el mentón o si no cae entre la
-    /// coronilla y el suelo.
+    /// coronilla y la base.
     pub(crate) fn head_estimates(
         &self,
         marking_error_px: f64,
@@ -222,7 +267,7 @@ impl Sheet {
         let chin = self
             .point(Landmark::Chin)
             .ok_or(DomainError::MissingLandmark(Landmark::Chin))?;
-        HeadRuler::new(self.crown(), chin, self.ground())?
+        HeadRuler::new(self.crown(), chin, self.base())?
             .estimates(marking_error_px)
             .map_err(|_| DomainError::MisplacedLandmark(Landmark::Chin))
     }
@@ -231,22 +276,32 @@ impl Sheet {
         self.estimates(marking_error_px).map(RawReading::Sheet)
     }
 
-    /// Todos los valores derivados. Error solo si el eje coronilla→suelo
-    /// es nulo; lo demás que no se pueda calcular sale `None`.
+    /// Todos los valores derivados. Error solo si el eje del cuerpo
+    /// (coronilla→base, ver [`Sheet::base`]) es nulo; lo demás que no se
+    /// pueda calcular sale `None`.
     ///
     /// **Alturas** (cabeza, alturas de hombros y cintura, torso, pierna,
     /// muslo, pantorrilla): distancias *a lo largo del eje*, proyectando
     /// cada punto sobre él, así que valen con el personaje inclinado y con
-    /// puntos que no caen justo sobre el eje. El nivel de hombros es el
+    /// puntos que no caen justo sobre el eje. Las que llegan «al suelo» se
+    /// miden hasta la base (la planta, si está). El nivel de hombros es el
     /// punto medio de los hombros presentes.
+    ///
+    /// **Extras**, también a lo largo del eje: el de arriba, de la
+    /// coronilla al punto más alto; el de abajo, de la planta al suelo. La
+    /// altura total va del punto más alto (o la coronilla) al suelo (o la
+    /// planta), tomando solo los extras válidos; sale `None` si no hay
+    /// ninguno (coincidiría con la estatura).
     ///
     /// **Degenerado** (el valor sale `None`, el resto sigue):
     /// - cabeza y cabezas: lo mismo que en [`HeadRuler`] (mentón por encima
-    ///   de la coronilla, a su altura o por debajo del suelo);
+    ///   de la coronilla, a su altura o por debajo de la base);
     /// - un nivel (hombros, cintura, entrepierna, rodilla) cuya proyección
-    ///   cae fuera del segmento coronilla→suelo: todo valor que lo usa;
+    ///   cae fuera del segmento coronilla→base: todo valor que lo usa;
     /// - torso y muslo con los extremos invertidos (entrepierna por encima
-    ///   de los hombros, rodilla por encima de la entrepierna).
+    ///   de los hombros, rodilla por encima de la entrepierna);
+    /// - extra de arriba con el punto más alto por debajo de la coronilla,
+    ///   extra de abajo con el suelo por encima de la planta.
     ///
     /// Una longitud nula es válida (como una distancia de puntos
     /// coincidentes). Ancho de hombros y brazo son distancias euclídeas y
@@ -254,24 +309,26 @@ impl Sheet {
     ///
     /// **Márgenes** (σ = error de marcado por coordenada, primer orden):
     /// - estatura, cabeza y cabezas: los de [`HeadRuler`] (exactos);
-    /// - alturas `(b − a)·u`: σ·√(kₐ + k_b + 2|w|²/L²), con `w` la
-    ///   componente de `b − a` perpendicular al eje, `L` la estatura y
-    ///   `k = 1` por punto (½ por hombro si el nivel es la media de los
-    ///   dos). Exacto: el término del eje (a través de `u`) es perpendicular
-    ///   al de los extremos, también cuando un extremo es la coronilla o el
-    ///   suelo;
+    /// - alturas, extras y altura total `(b − a)·u`:
+    ///   σ·√(kₐ + k_b + 2|w|²/L²), con `w` la componente de `b − a`
+    ///   perpendicular al eje, `L` la estatura y `k = 1` por punto (½ por
+    ///   hombro si el nivel es la media de los dos). Exacto: el término del
+    ///   eje (a través de `u`) es perpendicular al de los extremos, también
+    ///   cuando un extremo es la coronilla o la base. La altura total se
+    ///   calcula así sobre sus dos extremos, no sumando los márgenes de la
+    ///   estatura y los extras (comparten puntos);
     /// - ancho de hombros: σ·√2; brazo: σ·√(2 + |u₁ − u₂|²) con el codo
     ///   (gradiente exacto del camino; cota 4 si un tramo es nulo), σ·√2 sin
     ///   él;
     /// - proporciones `a/b`: suma en cuadratura de los dos términos como si
     ///   fueran independientes. Brazo/estatura y hombros/cabeza no
-    ///   comparten puntos (exacto); pierna/estatura comparte el suelo, que
+    ///   comparten puntos (exacto); pierna/estatura comparte la base, que
     ///   mueve los dos en el mismo sentido (correlación positiva), así que
     ///   tratarlos como independientes sobrestima: lado conservador.
     pub(crate) fn estimates(&self, marking_error_px: f64) -> Result<SheetEstimates, DomainError> {
         let e = marking_error_px;
-        let axis =
-            BodyAxis::new(self.crown(), self.ground()).ok_or(DomainError::DegenerateSheet)?;
+        let base = self.base();
+        let axis = BodyAxis::new(self.crown(), base).ok_or(DomainError::DegenerateSheet)?;
         let stature = Estimate::new(axis.len, path_sigma(e, 2));
         let (head, heads) = match self.head_estimates(e) {
             Ok([_, head, heads]) => (Some(head), Some(heads)),
@@ -292,7 +349,7 @@ impl Sheet {
             (None, None) => None,
         }
         .filter(|&(p, _)| axis.contains(p));
-        let ground = Some((self.ground(), 1.0));
+        let ground = Some((base, 1.0));
         let (waist, crotch, knee) = (
             level(Landmark::Waist),
             level(Landmark::Crotch),
@@ -313,8 +370,29 @@ impl Sheet {
             _ => None,
         };
         let leg = span(crotch, ground);
+
+        // Extras: (extremo, valor) solo si el extremo queda por fuera del
+        // cuerpo (o justo en él, dentro de la holgura).
+        let crown = self.crown();
+        let top = self
+            .point(Landmark::Top)
+            .and_then(|t| Some((t, axis.span(t, 1.0, crown, 1.0, e)?)));
+        let bottom = self.point(Landmark::Sole).and_then(|_| {
+            let g = self.ground();
+            Some((g, axis.span(base, 1.0, g, 1.0, e)?))
+        });
+        let total_height = (top.is_some() || bottom.is_some())
+            .then(|| {
+                let from = top.map_or(crown, |(t, _)| t);
+                let to = bottom.map_or(base, |(g, _)| g);
+                axis.span(from, 1.0, to, 1.0, e)
+            })
+            .flatten();
         Ok(SheetEstimates {
             stature,
+            total_height,
+            top_extra: top.map(|(_, x)| x),
+            bottom_extra: bottom.map(|(_, x)| x),
             head,
             heads,
             shoulder_width,
@@ -332,20 +410,20 @@ impl Sheet {
     }
 }
 
-/// Eje coronilla→suelo.
+/// Eje del cuerpo, coronilla→base.
 struct BodyAxis {
     crown: Point,
-    /// Unitario coronilla→suelo.
+    /// Unitario coronilla→base.
     u: (f64, f64),
     len: f64,
-    /// Holgura para que un punto justo en la coronilla o en el suelo no
+    /// Holgura para que un punto justo en la coronilla o en la base no
     /// quede fuera por redondeo.
     slack: f64,
 }
 
 impl BodyAxis {
-    fn new(crown: Point, ground: Point) -> Option<Self> {
-        let (dx, dy) = (ground.x - crown.x, ground.y - crown.y);
+    fn new(crown: Point, base: Point) -> Option<Self> {
+        let (dx, dy) = (base.x - crown.x, base.y - crown.y);
         let len = dx.hypot(dy);
         if geometry::below_min_length(len) {
             return None;
@@ -363,7 +441,7 @@ impl BodyAxis {
         (p.x - self.crown.x) * self.u.0 + (p.y - self.crown.y) * self.u.1
     }
 
-    /// `true` si la proyección de `p` cae entre la coronilla y el suelo.
+    /// `true` si la proyección de `p` cae entre la coronilla y la base.
     fn contains(&self, p: Point) -> bool {
         let t = self.level(p);
         t >= -self.slack && t <= self.len + self.slack

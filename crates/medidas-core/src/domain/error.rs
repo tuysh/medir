@@ -49,14 +49,16 @@ pub enum DomainError {
     /// Regla de cabezas cuyo eje coronilla→suelo mide cero o cuyo mentón no
     /// cae entre la coronilla y el suelo.
     DegenerateHeadRuler,
-    /// Ficha del personaje cuyo eje coronilla→suelo mide cero.
+    /// Ficha del personaje cuyo eje del cuerpo (coronilla→planta del pie, o
+    /// coronilla→suelo sin planta) mide cero.
     DegenerateSheet,
     /// Falta un punto de la ficha: obligatorio al crearla, o el que
     /// necesita el valor pedido (p. ej. el mentón para usarla como cabeza).
     MissingLandmark(Landmark),
     /// El mismo punto de la ficha se dio dos veces.
     DuplicateLandmark(Landmark),
-    /// Un punto de la ficha no cae entre la coronilla y el suelo.
+    /// Un punto de la ficha está mal colocado (p. ej. el mentón fuera del
+    /// eje del cuerpo).
     MisplacedLandmark(Landmark),
     /// División por una medida de valor cero.
     DivisionByZero,
@@ -123,7 +125,9 @@ impl fmt::Display for DomainError {
             DegenerateHeadRuler => f.write_str(
                 "regla de cabezas no válida: el mentón debe quedar entre la coronilla y el suelo",
             ),
-            DegenerateSheet => f.write_str("ficha no válida: la coronilla y el suelo coinciden"),
+            DegenerateSheet => {
+                f.write_str("ficha no válida: la coronilla coincide con el suelo o con la planta")
+            }
             MissingLandmark(l) => write!(f, "falta marcar {}", l.name()),
             DuplicateLandmark(l) => write!(f, "se ha marcado dos veces {}", l.name()),
             MisplacedLandmark(l) => {

@@ -113,6 +113,8 @@ fn head_ruler_outline(r: &HeadRuler) -> Vec<Stroke> {
 /// punto no cae sobre él, una guía hasta esa proyección; segmento
 /// hombro–hombro y camino del brazo (el del «otro hombro»).
 fn sheet_outline(s: &Sheet) -> Vec<Stroke> {
+    // TODO(extras, UI): el eje se dibuja coronilla→suelo y no muestra el
+    // punto más alto ni la planta (`Sheet::base`, eje del cuerpo).
     let (crown, ground) = (s.crown(), s.ground());
     let mut out = vec![Stroke::main(vec![crown, ground])];
     let (dx, dy) = (ground.x - crown.x, ground.y - crown.y);

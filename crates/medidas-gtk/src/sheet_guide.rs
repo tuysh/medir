@@ -12,21 +12,21 @@ struct Step {
     auto: bool,
 }
 
-/// Los `Landmark::ALL` ya resueltos, en orden canónico.
+/// Los `Landmark::GUIDE` ya resueltos, en orden de la guía (no el canónico).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SheetProgress {
     steps: Vec<Step>,
 }
 
 impl SheetProgress {
-    /// El punto que toca; `None` si ya están los diez resueltos.
+    /// El punto que toca; `None` si ya están todos resueltos.
     pub fn next(&self) -> Option<Landmark> {
-        Landmark::ALL.get(self.steps.len()).copied()
+        Landmark::GUIDE.get(self.steps.len()).copied()
     }
 
-    /// Posición (1…10) del punto que toca.
+    /// Posición (1…12) del punto que toca.
     pub fn position(&self) -> usize {
-        (self.steps.len() + 1).min(Landmark::ALL.len())
+        (self.steps.len() + 1).min(Landmark::GUIDE.len())
     }
 
     /// Marca el punto que toca. No hace nada si ya están todos.
@@ -77,19 +77,20 @@ impl SheetProgress {
         }
     }
 
-    /// Hay coronilla y suelo: se puede crear la ficha.
+    /// Hay coronilla y suelo (los dos primeros de la guía): se puede crear
+    /// la ficha.
     pub fn can_finish(&self) -> bool {
         self.steps.len() >= 2
     }
 
-    /// Ya están los diez resueltos.
+    /// Ya están todos resueltos.
     pub fn is_complete(&self) -> bool {
         self.next().is_none()
     }
 
     /// Los puntos marcados con su nombre, para `Shape::sheet`.
     pub fn pairs(&self) -> Vec<(Landmark, Point)> {
-        Landmark::ALL
+        Landmark::GUIDE
             .iter()
             .zip(&self.steps)
             .filter_map(|(l, s)| s.point.map(|p| (*l, p)))
@@ -115,19 +116,19 @@ mod tests {
     }
 
     #[test]
-    fn asks_in_canonical_order() {
+    fn asks_in_guide_order() {
         let mut g = SheetProgress::default();
         assert!(g.is_empty());
-        for (i, l) in Landmark::ALL.into_iter().enumerate() {
+        for (i, l) in Landmark::GUIDE.into_iter().enumerate() {
             assert_eq!(g.next(), Some(l));
             assert_eq!(g.position(), i + 1);
             g.mark(pt(i as f64));
         }
         assert!(g.is_complete());
         assert_eq!(g.next(), None);
-        assert_eq!(g.pairs().len(), 10);
+        assert_eq!(g.pairs().len(), 12);
         g.mark(pt(99.0));
-        assert_eq!(g.pairs().len(), 10, "marcar de más no hace nada");
+        assert_eq!(g.pairs().len(), 12, "marcar de más no hace nada");
     }
 
     #[test]
@@ -160,6 +161,8 @@ mod tests {
         let mut g = SheetProgress::default();
         g.mark(pt(0.0));
         g.mark(pt(1.0));
+        g.skip(); // punto más alto
+        g.skip(); // planta
         g.mark(pt(2.0)); // mentón
         g.mark(pt(3.0)); // un hombro
         assert_eq!(g.next(), Some(Landmark::ShoulderB));
@@ -188,7 +191,7 @@ mod tests {
     #[test]
     fn skipping_elbow_alone_is_one_step() {
         let mut g = SheetProgress::default();
-        for i in 0..5 {
+        for i in 0..7 {
             g.mark(pt(i as f64));
         }
         assert_eq!(g.next(), Some(Landmark::Elbow));

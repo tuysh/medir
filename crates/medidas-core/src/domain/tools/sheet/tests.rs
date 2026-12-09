@@ -75,22 +75,71 @@ fn close(a: f64, b: f64) -> bool {
     (a - b).abs() < 1e-9 * (1.0 + b.abs())
 }
 
+/// Personaje de [`full`] con extras: punto más alto 60 px sobre la
+/// coronilla y tacón de 40 px (planta en y = 800, suelo en y = 840). El
+/// cuerpo es el mismo, así que todos los valores de [`full`] se conservan
+/// (medidos hasta la planta); altura total 900.
+fn full_with_extras() -> Vec<(Landmark, Point)> {
+    let mut pts = full();
+    pts.iter_mut().find(|(l, _)| *l == Ground).unwrap().1 = p(100.0, 840.0);
+    pts.push((Top, p(100.0, -60.0)));
+    pts.push((Sole, p(100.0, 800.0)));
+    pts
+}
+
+fn with_point(mut pts: Vec<(Landmark, Point)>, l: Landmark, q: Point) -> Vec<(Landmark, Point)> {
+    match pts.iter_mut().find(|(x, _)| *x == l) {
+        Some(slot) => slot.1 = q,
+        None => pts.push((l, q)),
+    }
+    pts
+}
+
+/// `[altura total, extra de arriba, extra de abajo]`.
+fn extras(r: &SheetEstimates) -> [Option<Estimate>; 3] {
+    [r.total_height, r.top_extra, r.bottom_extra]
+}
+
+fn extra_values(r: &SheetEstimates) -> [Option<f64>; 3] {
+    extras(r).map(|v| v.map(|e| e.value))
+}
+
 #[test]
 fn landmark_metadata() {
-    assert_eq!(Landmark::ALL.len(), 10);
+    assert_eq!(Landmark::ALL.len(), 12);
     for (i, l) in Landmark::ALL.into_iter().enumerate() {
         assert_eq!(l.index(), i);
         assert_eq!(l.bit(), 1 << i);
         assert!(!l.name().is_empty());
     }
-    assert_eq!(Landmark::KNOWN_MASK, 0b11_1111_1111);
+    // Los bits de los diez puntos de v3 no cambian.
+    assert_eq!(
+        Landmark::ALL[..10],
+        [Crown, Ground, Chin, ShoulderA, ShoulderB, Elbow, Wrist, Waist, Crotch, Knee]
+    );
+    assert_eq!((Top.bit(), Sole.bit()), (1 << 10, 1 << 11));
+    assert_eq!(Landmark::KNOWN_MASK, 0b1111_1111_1111);
     let required: Vec<Landmark> = Landmark::ALL
         .into_iter()
         .filter(|l| l.is_required())
         .collect();
     assert_eq!(required, [Crown, Ground]);
-    assert_eq!(Crown.name(), "la coronilla");
-    assert_eq!(Ground.name(), "el suelo (planta de los pies)");
+    // Orden de la guía: los de las alturas primero; es una permutación del
+    // canónico.
+    assert_eq!(
+        Landmark::GUIDE,
+        [Crown, Ground, Top, Sole, Chin, ShoulderA, ShoulderB, Elbow, Wrist, Waist, Crotch, Knee]
+    );
+    let mut guide = Landmark::GUIDE.map(Landmark::index);
+    guide.sort_unstable();
+    assert_eq!(guide, std::array::from_fn(|i| i));
+    assert_eq!(Crown.name(), "la coronilla (sin pelo ni sombrero)");
+    assert_eq!(Ground.name(), "el suelo");
+    assert_eq!(Top.name(), "el punto más alto (pelo, cuernos, sombrero)");
+    assert_eq!(
+        Sole.name(),
+        "la planta del pie (si lleva tacón o plataforma)"
+    );
     assert_eq!(Knee.name(), "la rodilla");
 }
 
@@ -120,6 +169,101 @@ fn complete_sheet_geometry() {
         assert!(close(got.value, want), "{name}: {} ≠ {want}", got.value);
         assert_eq!(got.margin, 0.0, "{name}");
     }
+    // Sin punto más alto ni planta no hay extras ni altura total.
+    assert_eq!(extras(&r), [None; 3]);
+    assert_eq!(s.base(), s.ground());
+}
+
+/// Con los dos extras: el cuerpo (estatura y todo lo demás) va de la
+/// coronilla a la planta; la altura total, del punto más alto al suelo.
+#[test]
+fn sheet_with_both_extras() {
+    let s = sheet(&full_with_extras());
+    assert_eq!(s.base(), p(100.0, 800.0));
+    assert_eq!(s.ground(), p(100.0, 840.0));
+    assert_eq!(s.stature_px(), 800.0);
+    let r = est(&s, 0.0);
+    assert_eq!(r.stature, Estimate::exact(800.0));
+    assert_eq!(r.total_height, Some(Estimate::exact(900.0)));
+    assert_eq!(r.top_extra, Some(Estimate::exact(60.0)));
+    assert_eq!(r.bottom_extra, Some(Estimate::exact(40.0)));
+    // Alturas, pierna, pantorrilla y cabezas: respecto a la planta (con el
+    // suelo darían 40 px más).
+    let want = values(&est(&sheet(&full()), 0.0));
+    for ((name, got), (_, want)) in values(&r).into_iter().zip(want) {
+        let (got, want) = (got.unwrap(), want.unwrap());
+        assert!(close(got, want), "{name}: {got} ≠ {want}");
+    }
+    assert!(close(r.leg.unwrap().value, 400.0));
+    assert!(close(r.shoulder_height.unwrap().value, 650.0));
+    assert!(close(r.heads.unwrap().value, 8.0));
+}
+
+#[test]
+fn only_top() {
+    let s = sheet(&with_point(full(), Top, p(130.0, -60.0)));
+    assert_eq!(s.base(), s.ground());
+    let r = est(&s, 0.0);
+    assert_eq!(r.stature.value, 800.0);
+    // Separado del eje: cuenta su proyección.
+    assert_eq!(extra_values(&r), [Some(860.0), Some(60.0), None]);
+    let want = values(&est(&sheet(&full()), 0.0));
+    assert_eq!(values(&r), want);
+}
+
+#[test]
+fn only_sole() {
+    let pts = with_point(full(), Ground, p(100.0, 840.0));
+    let s = sheet(&with_point(pts, Sole, p(100.0, 800.0)));
+    let r = est(&s, 0.0);
+    assert_eq!(r.stature.value, 800.0);
+    assert_eq!(extra_values(&r), [Some(840.0), None, Some(40.0)]);
+    let want = values(&est(&sheet(&full()), 0.0));
+    for ((name, got), (_, want)) in values(&r).into_iter().zip(want) {
+        assert!(close(got.unwrap(), want.unwrap()), "{name}");
+    }
+    // Planta justo en el suelo (calzado plano): extra 0, total = estatura.
+    let s = sheet(&with_point(full(), Sole, p(100.0, 800.0)));
+    assert_eq!(extra_values(&est(&s, 0.0)), [Some(800.0), None, Some(0.0)]);
+}
+
+/// Punto más alto por debajo de la coronilla, o suelo por encima de la
+/// planta: ese extra sale vacío, la altura total usa solo los válidos y el
+/// resto no cambia.
+#[test]
+fn misplaced_extras_drop_only_their_values() {
+    let body = values(&est(&sheet(&full_with_extras()), 0.0));
+    let check = |pts: Vec<(Landmark, Point)>, want: [Option<f64>; 3]| {
+        let r = est(&sheet(&pts), 0.0);
+        assert_eq!(r.stature.value, 800.0);
+        assert_eq!(extra_values(&r), want);
+        for ((name, got), (_, b)) in values(&r).into_iter().zip(&body) {
+            assert!(close(got.unwrap(), b.unwrap()), "{name}");
+        }
+    };
+    let low_top = with_point(full_with_extras(), Top, p(100.0, 30.0));
+    check(low_top.clone(), [Some(840.0), None, Some(40.0)]);
+    let high_ground = with_point(full_with_extras(), Ground, p(100.0, 780.0));
+    check(high_ground, [Some(860.0), Some(60.0), None]);
+    let both = with_point(low_top, Ground, p(100.0, 780.0));
+    check(both, [None, None, None]);
+    // Punto más alto justo en la coronilla: extra 0, válido.
+    let at_crown = with_point(full_with_extras(), Top, p(100.0, 0.0));
+    check(at_crown, [Some(840.0), Some(0.0), Some(40.0)]);
+}
+
+/// Una planta que deja el eje del cuerpo en cero es degenerada aunque el
+/// suelo esté bien; un suelo en la coronilla con planta válida no lo es.
+#[test]
+fn degenerate_body_axis_uses_the_sole() {
+    let s = sheet(&with_point(full_with_extras(), Sole, p(100.0, 0.0)));
+    assert_eq!(s.estimates(1.0), Err(DomainError::DegenerateSheet));
+    assert_eq!(s.head_estimates(1.0), Err(DomainError::DegenerateSheet));
+    assert_eq!(s.stature_px(), 0.0);
+    let s = sheet(&with_point(full_with_extras(), Ground, p(100.0, 0.0)));
+    let r = est(&s, 0.0);
+    assert_eq!(r.stature.value, 800.0);
+    assert_eq!(r.bottom_extra, None);
 }
 
 #[test]
@@ -208,6 +352,27 @@ fn tilted_character() {
     assert!(close(tilted.stature.value, 800.0));
     for ((name, a), (_, b)) in values(&tilted).into_iter().zip(values(&upright)) {
         assert!(close(a.unwrap(), b.unwrap()), "{name}: {a:?} ≠ {b:?}");
+    }
+
+    // Con extras: también se conservan los extras y la altura total.
+    let rotated: Vec<(Landmark, Point)> = full_with_extras()
+        .into_iter()
+        .map(|(l, q)| {
+            let (x, y) = (q.x - 100.0, q.y);
+            (l, p(37.0 + x * cos - y * sin, -12.0 + x * sin + y * cos))
+        })
+        .collect();
+    let upright = est(&sheet(&full_with_extras()), 0.0);
+    let tilted = est(&sheet(&rotated), 0.0);
+    assert!(close(tilted.stature.value, 800.0));
+    for ((name, a), (_, b)) in values(&tilted).into_iter().zip(values(&upright)) {
+        assert!(close(a.unwrap(), b.unwrap()), "{name}: {a:?} ≠ {b:?}");
+    }
+    for (a, b) in extra_values(&tilted)
+        .into_iter()
+        .zip(extra_values(&upright))
+    {
+        assert!(close(a.unwrap(), b.unwrap()), "{a:?} ≠ {b:?}");
     }
 }
 
@@ -325,7 +490,7 @@ fn construction_errors() {
     assert!(Sheet::new(&[(Crown, p(1.0, 1.0)), (Ground, p(1.0, 1.0))]).is_ok());
     assert_eq!(
         DomainError::MissingLandmark(Crown).to_string(),
-        "falta marcar la coronilla"
+        "falta marcar la coronilla (sin pelo ni sombrero)"
     );
 }
 
@@ -358,6 +523,25 @@ fn storage_is_canonical_and_compact() {
     assert_eq!(s.point(Elbow), None);
     assert!(s.has(Knee) && !s.has(Elbow));
     assert_eq!((s.crown(), s.ground()), (p(0.0, 0.0), p(0.0, 10.0)));
+    assert_eq!(s.base(), s.ground());
+
+    // Punto más alto y planta van al final del orden canónico.
+    let s = sheet(&[
+        (Sole, p(0.0, 9.0)),
+        (Knee, p(9.0, 9.0)),
+        (Top, p(0.0, -2.0)),
+        (Ground, p(0.0, 10.0)),
+        (Crown, p(0.0, 0.0)),
+    ]);
+    assert_eq!(
+        s.landmarks().collect::<Vec<_>>(),
+        [Crown, Ground, Knee, Top, Sole]
+    );
+    assert_eq!(s.index_of(Top), Some(3));
+    assert_eq!(s.index_of(Sole), Some(4));
+    assert_eq!((s.crown(), s.ground()), (p(0.0, 0.0), p(0.0, 10.0)));
+    assert_eq!(s.base(), p(0.0, 9.0));
+    assert_eq!(s.stature_px(), 9.0);
 }
 
 #[test]
@@ -393,6 +577,21 @@ fn margins_are_positive_with_marking_error_and_zero_without() {
         let (a, b) = (a.unwrap().margin, b.unwrap().margin);
         assert!((b - 2.0 * a).abs() < 1e-9 * b, "{name}: lineal en σ");
     }
+
+    // Extras: > 0 con error de marcado, 0 sin él.
+    let s = sheet(&full_with_extras());
+    for v in extras(&est(&s, 1.5)) {
+        let m = v.unwrap().margin;
+        assert!(m > 0.0 && m.is_finite());
+    }
+    for v in extras(&est(&s, 0.0)) {
+        assert_eq!(v.unwrap().margin, 0.0);
+    }
+    // En un personaje vertical con todo sobre el eje, cada extra y la
+    // altura total dependen de dos puntos: σ·√2 (no la suma de márgenes).
+    for v in extras(&est(&s, 1.5)) {
+        assert!((v.unwrap().margin - 1.5 * 2f64.sqrt()).abs() < 1e-12);
+    }
 }
 
 /// Las cabezas de la ficha son las de una regla de cabezas con los mismos
@@ -407,6 +606,23 @@ fn heads_match_the_head_ruler() {
     for (crown, chin, ground) in cases {
         let s = sheet(&[(Ground, ground), (Chin, chin), (Crown, crown)]);
         let ruler = HeadRuler::new(crown, chin, ground).unwrap();
+        for e in [0.0, 1.0, 2.5] {
+            let [stature, head, heads] = ruler.estimates(e).unwrap();
+            let r = est(&s, e);
+            assert_eq!(r.stature, stature);
+            assert_eq!(r.head, Some(head));
+            assert_eq!(r.heads, Some(heads));
+            assert_eq!(s.head_estimates(e), Ok([stature, head, heads]));
+        }
+        // Con planta, la regla equivalente usa la planta como suelo; el
+        // suelo marcado (aquí, 15 px más abajo) no cuenta.
+        let s = sheet(&[
+            (Ground, p(ground.x, ground.y + 15.0)),
+            (Sole, ground),
+            (Chin, chin),
+            (Crown, crown),
+            (Top, p(crown.x, crown.y - 20.0)),
+        ]);
         for e in [0.0, 1.0, 2.5] {
             let [stature, head, heads] = ruler.estimates(e).unwrap();
             let r = est(&s, e);
@@ -459,10 +675,35 @@ fn margins_against_numeric_gradient() {
         (Crotch, p(45.0, 410.0)),
         (Knee, p(60.0, 610.0)),
     ];
-    let s = sheet(&pts);
+    check_margins_against_numeric_gradient(&sheet(&pts), false);
+    // Con punto más alto y planta, también separados del eje: la base pasa
+    // a ser la planta y se comprueban además los extras y la altura total.
+    let mut with_extras = pts.to_vec();
+    with_extras[1].1 = p(80.0, 835.0);
+    with_extras.push((Top, p(-5.0, -50.0)));
+    with_extras.push((Sole, p(62.0, 806.0)));
+    check_margins_against_numeric_gradient(&sheet(&with_extras), true);
+}
+
+fn check_margins_against_numeric_gradient(s: &Sheet, with_extras: bool) {
+    let s = s.clone();
     let sigma = 1.5;
     let r = est(&s, sigma);
     type Field = fn(&SheetEstimates) -> Option<Estimate>;
+    let extra_fields: [(&str, Field); 3] = [
+        ("total_height", |r| r.total_height),
+        ("top_extra", |r| r.top_extra),
+        ("bottom_extra", |r| r.bottom_extra),
+    ];
+    for (name, field) in extra_fields {
+        if !with_extras {
+            assert_eq!(field(&r), None, "{name}");
+            continue;
+        }
+        let got = field(&r).unwrap().margin;
+        let want = numeric_margin(&s, |q| field(q).unwrap().value, sigma);
+        assert!((got - want).abs() < 1e-6 * want, "{name}: {got} ≠ {want}");
+    }
     let exact: [(&str, Field); 9] = [
         ("head", |r| r.head),
         ("shoulder_width", |r| r.shoulder_width),
@@ -512,6 +753,11 @@ fn shape_integration() {
         shape.raw_geometry(0.0),
         Some(Ok(RawReading::Sheet(_)))
     ));
+    // Con planta, la longitud es la estatura del cuerpo (coronilla→planta),
+    // no la altura total.
+    let extra = Shape::sheet(&full_with_extras()).unwrap();
+    assert_eq!(extra.points().len(), 12);
+    assert_eq!(extra.length_px(0.0), Some((800.0, 0.0)));
     // La estatura vale como longitud aunque el resto esté mal colocado.
     shape.set_point(2, p(100.0, -50.0)).unwrap();
     assert_eq!(shape.length_px(0.0), Some((800.0, 0.0)));

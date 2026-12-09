@@ -1,26 +1,33 @@
 //! Cuerpo del formato `.lum`, común a todas las versiones.
 //!
 //! **Versiones.** La disposición del cuerpo es la misma desde la versión 1;
-//! cada versión solo añade tipos de registro (ver [`shape_since`]). Por eso
-//! hay un único lector que recibe la versión declarada en la cabecera y
-//! rechaza con [`LumError::UnsupportedFeature`] los registros posteriores a
-//! ella (un archivo que se declara v1 y trae una regla de cabezas está mal
-//! formado). El escritor declara la menor versión capaz de representar el
-//! documento ([`min_version`]): un documento sin reglas de cabezas ni
-//! fichas sale como v1, uno con reglas pero sin fichas como v2, y lo siguen
-//! abriendo las versiones anteriores de la app.
+//! cada versión solo añade tipos de registro (ver [`shape_since`]) o
+//! valores nuevos dentro de uno (ver [`sheet_since`]). Por eso hay un único
+//! lector que recibe la versión declarada en la cabecera y rechaza con
+//! [`LumError::UnsupportedFeature`] lo posterior a ella (un archivo que se
+//! declara v1 y trae una regla de cabezas está mal formado). El escritor
+//! declara la menor versión capaz de representar el documento
+//! ([`min_version`], que pregunta a cada forma con [`shape_version`]): un
+//! documento sin reglas de cabezas ni fichas sale como v1, uno con reglas
+//! pero sin fichas como v2, uno con fichas sin los puntos de v4 como v3, y
+//! lo siguen abriendo las versiones anteriores de la app.
 //! Subir de versión por un registro nuevo = constante de tipo + brazo en
 //! [`shape_since`] y [`shape_tag`] + lectura y escritura del registro +
-//! subir [`super::FORMAT_VERSION`]. Si algún día una versión cambia la
-//! disposición (no solo añade registros), esa parte se ramifica por
-//! `version` aquí mismo, o se separa en su propio módulo si la diferencia
-//! es grande.
+//! subir [`super::FORMAT_VERSION`]. Si lo nuevo es un valor dentro de un
+//! registro existente (como los puntos de la ficha de v4), la versión que
+//! exige va en una función propia, que consultan [`shape_version`] al
+//! escribir y el lector del registro al leer. Si algún día una versión
+//! cambia la disposición (no solo añade registros o valores), esa parte se
+//! ramifica por `version` aquí mismo, o se separa en su propio módulo si la
+//! diferencia es grande.
 //!
 //! Historial:
 //!
 //! - v1: distancia, polilínea, ángulo, proyección, rectángulo, proporción.
 //! - v2: regla de cabezas (registro de medida 6).
 //! - v3: ficha del personaje (registro de medida 7).
+//! - v4: puntos de la ficha 10 (punto más alto) y 11 (planta del pie); el
+//!   registro 7 no cambia de forma.
 //!
 //! Todos los enteros y `f64` en little-endian. Textos: `u32` longitud +
 //! UTF-8. Las referencias y las medidas van como registros
@@ -50,7 +57,9 @@
 //!   · 7 ficha (máscara u16 + un punto por bit activo, en orden de bit;
 //!   desde v3). Bit i = `Landmark::ALL[i]`: 0 coronilla, 1 suelo
 //!   (obligatorios), 2 mentón, 3 un hombro, 4 el otro hombro, 5 codo,
-//!   6 muñeca, 7 cintura, 8 entrepierna, 9 rodilla. Bits desconocidos ⇒
+//!   6 muñeca, 7 cintura, 8 entrepierna, 9 rodilla, 10 punto más alto
+//!   (desde v4), 11 planta del pie (desde v4). Bits que la versión
+//!   declarada no tiene (10 y 11 en v3; del 12 en adelante siempre) ⇒
 //!   `UnsupportedFeature`; longitud ≠ 2 + 16·nº bits ⇒ `Corrupt`.
 //! punto:      x f64 · y f64
 //! unidad_long: 0 mm · 1 cm · 2 m · 3 in · 4 ft
@@ -95,8 +104,8 @@ const SHAPE_SHEET: u8 = 7;
 /// Primera versión del formato que admite cada tipo de registro de medida;
 /// `None` si esta compilación no lo conoce.
 ///
-/// La versión mínima que se escribe es el máximo de estas para las formas
-/// presentes ([`min_version`]). Si una versión futura cambia la disposición
+/// La versión mínima que se escribe es el máximo, para las formas
+/// presentes, de esta o de lo que exija su contenido ([`shape_version`]). Si una versión futura cambia la disposición
 /// del cuerpo (no solo añade registros), todo archivo escrito desde
 /// entonces necesita esa versión: la mínima pasa a ser esa, como suelo de
 /// [`min_version`], y estas entradas dejan de importar para la escritura.
@@ -123,12 +132,35 @@ const fn shape_tag(shape: &Shape) -> u8 {
     }
 }
 
+/// Puntos de la ficha añadidos en v4.
+const SHEET_V4_LANDMARKS: u16 = Landmark::Top.bit() | Landmark::Sole.bit();
+
+/// Primera versión que admite una ficha con los puntos de `mask` (solo
+/// bits conocidos).
+const fn sheet_since(mask: u16) -> u16 {
+    if mask & SHEET_V4_LANDMARKS != 0 {
+        4
+    } else {
+        3
+    }
+}
+
+/// Menor versión capaz de representar `shape`: la de su tipo de registro
+/// o, si su contenido usa algo posterior, la de ese contenido.
+fn shape_version(shape: &Shape) -> u16 {
+    let since = shape_since(shape_tag(shape)).unwrap_or(super::FORMAT_VERSION);
+    match shape {
+        Shape::Sheet(s) => since.max(sheet_since(s.mask())),
+        _ => since,
+    }
+}
+
 /// Menor versión del formato capaz de representar `doc`.
 pub(super) fn min_version(doc: &Document) -> u16 {
     doc.images()
         .iter()
         .flat_map(|img| img.measurements())
-        .map(|m| shape_since(shape_tag(m.shape())).unwrap_or(super::FORMAT_VERSION))
+        .map(|m| shape_version(m.shape()))
         .fold(1, u16::max)
 }
 
@@ -474,15 +506,16 @@ fn read_shape<R: Read>(
             let [crown, chin, ground] = read_fixed(input)?;
             Shape::HeadRuler(HeadRuler::new(crown, chin, ground)?)
         }
-        SHAPE_SHEET => Shape::Sheet(read_sheet(input, len)?),
+        SHAPE_SHEET => Shape::Sheet(read_sheet(input, len, version)?),
         _ => return Err(LumError::UnsupportedFeature("herramienta de medición")),
     })
 }
 
-/// Carga del registro de la ficha: máscara + puntos presentes.
-fn read_sheet<R: Read>(input: &mut Input<R>, len: u64) -> Result<Sheet, LumError> {
+/// Carga del registro de la ficha: máscara + puntos presentes. La máscara
+/// solo puede usar los puntos que existen en la versión `version`.
+fn read_sheet<R: Read>(input: &mut Input<R>, len: u64, version: u16) -> Result<Sheet, LumError> {
     let mask = input.u16()?;
-    if mask & !Landmark::KNOWN_MASK != 0 {
+    if mask & !Landmark::KNOWN_MASK != 0 || sheet_since(mask) > version {
         return Err(LumError::UnsupportedFeature("punto de la ficha"));
     }
     if len != 2 + u64::from(mask.count_ones()) * POINT {

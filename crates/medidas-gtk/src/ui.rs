@@ -688,6 +688,9 @@ fn hint_for(st: &State) -> String {
             }
         }
         Tool::Measure(ToolKind::Sheet) => match st.sheet.next() {
+            // TODO(extras, UI): «de 10» fijo; la guía ya tiene 12 puntos
+            // (`Landmark::GUIDE`). Lo cambia el agente de la UI junto con
+            // los tests de interfaz que cuentan «N de 10».
             Some(l) => format!("Ficha · {} de 10: marca {}", st.sheet.position(), l.name()),
             None => "Ficha: lista".to_owned(),
         },

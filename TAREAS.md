@@ -179,17 +179,17 @@ abajo), y cuánto añade cada extra.
 
 **Núcleo (`medidas-core`)**
 
-- [ ] `Landmark::Top` y `Landmark::Sole`; orden de la guía separado del
+- [x] `Landmark::Top` y `Landmark::Sole`; orden de la guía separado del
       orden canónico; textos de los puntos revisados.
-- [ ] Eje del cuerpo coronilla→planta cuando hay `Sole`; todo lo existente
+- [x] Eje del cuerpo coronilla→planta cuando hay `Sole`; todo lo existente
       se mide sobre él.
-- [ ] Altura total, extra de arriba y extra de abajo, con margen; filas
+- [x] Altura total, extra de arriba y extra de abajo, con margen; filas
       nuevas en la lectura y texto resumido con la altura total.
-- [ ] La referencia desde la medida y la transferencia de escala usan la
+- [x] La referencia desde la medida y la transferencia de escala usan la
       estatura del cuerpo.
-- [ ] `.lum` versión 4: la versión mínima depende de los puntos usados;
+- [x] `.lum` versión 4: la versión mínima depende de los puntos usados;
       v1, v2 y v3 se siguen abriendo; fixture v3 real.
-- [ ] Tests: geometría con y sin cada extra, extras mal colocados, márgenes,
+- [x] Tests: geometría con y sin cada extra, extras mal colocados, márgenes,
       `Editor`, ida y vuelta `.lum`, registros dañados.
 
 **Interfaz (`medidas-gtk`)**

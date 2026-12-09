@@ -340,7 +340,8 @@ impl Editor {
     }
 
     /// Usa una medida existente de longitud (distancia, polilínea,
-    /// altura/anchura o la estatura de una regla de cabezas) como
+    /// altura/anchura o la estatura de una regla de cabezas o de una ficha,
+    /// la del cuerpo sin extras) como
     /// referencia: p. ej. una polilínea «altura del cuerpo» como estatura
     /// del personaje. La medida no se modifica.
     pub fn add_reference_from_measurement(
@@ -608,9 +609,10 @@ fn length_path(shape: &Shape) -> Result<Vec<Point>, DomainError> {
             };
             Ok(vec![a, end])
         }
-        // La estatura: eje coronilla→suelo.
+        // La estatura: eje coronilla→suelo; en la ficha, el del cuerpo
+        // (coronilla→planta si está marcada), sin extras.
         Shape::HeadRuler(r) => Ok(vec![r.crown(), r.ground()]),
-        Shape::Sheet(s) => Ok(vec![s.crown(), s.ground()]),
+        Shape::Sheet(s) => Ok(vec![s.crown(), s.base()]),
         _ => Err(DomainError::NotALength),
     }
 }

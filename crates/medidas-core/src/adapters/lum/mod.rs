@@ -12,13 +12,14 @@
 //!
 //! **Migración.** La versión se lee antes que nada. Se escribe la menor
 //! versión capaz de representar el documento (v1 si no tiene reglas de
-//! cabezas ni fichas, v2 si tiene reglas pero no fichas), para que las versiones anteriores de la app sigan abriendo
-//! lo que no usa nada nuevo; [`FORMAT_VERSION`] es la más nueva que se
-//! escribe y se lee. Hasta ahora las versiones solo añaden
-//! tipos de registro, así que un único lector (`body.rs`) sirve para todas:
-//! recibe la versión del archivo y rechaza con
-//! [`LumError::UnsupportedFeature`] los registros que esa versión aún no
-//! tenía. Cada versión antigua se sigue leyendo exactamente igual que
+//! cabezas ni fichas, v2 si tiene reglas pero no fichas, v3 si sus fichas
+//! no usan el punto más alto ni la planta del pie), para que las versiones
+//! anteriores de la app sigan abriendo lo que no usa nada nuevo;
+//! [`FORMAT_VERSION`] es la más nueva que se escribe y se lee. Hasta ahora
+//! las versiones solo añaden tipos de registro o valores dentro de uno, así
+//! que un único lector (`body.rs`) sirve para todas: recibe la versión del
+//! archivo y rechaza con [`LumError::UnsupportedFeature`] lo que esa
+//! versión aún no tenía. Cada versión antigua se sigue leyendo exactamente igual que
 //! cuando era la actual. Un archivo de una versión posterior a
 //! [`FORMAT_VERSION`] se rechaza con [`LumError::UnsupportedVersion`] sin
 //! intentar leerlo. Si una versión futura cambia la disposición del cuerpo
@@ -27,6 +28,7 @@
 //! - v1: formato inicial.
 //! - v2: registro de medida 6 (regla de cabezas).
 //! - v3: registro de medida 7 (ficha del personaje).
+//! - v4: puntos 10 y 11 de la ficha (punto más alto y planta del pie).
 //!
 //! **Robustez.** Toda longitud o recuento se contrasta con los bytes que
 //! quedan en el archivo antes de reservar memoria; los valores se validan
@@ -58,7 +60,7 @@ pub const EXTENSION: &str = "lum";
 pub const MAGIC: [u8; 8] = [0x89, b'L', b'U', b'M', b'\r', b'\n', 0x1A, b'\n'];
 /// Versión de formato más nueva que esta compilación escribe y lee (cada
 /// archivo se escribe con la menor que lo puede representar).
-pub const FORMAT_VERSION: u16 = 3;
+pub const FORMAT_VERSION: u16 = 4;
 
 const HEADER_LEN: u64 = 8 + 2 + 2;
 const TRAILER_LEN: u64 = 4;
