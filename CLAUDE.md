@@ -12,6 +12,7 @@ Reglas de la UI que costaron fallos reales (ver también la cabecera de `ui.rs`)
 
 - Ningún manejador de señal destruye síncronamente su propio widget ni sus ancestros: se aplaza con `refresh_later`/idle.
 - Toda closure conectada a un widget captura widgets y `Ui` en débil (`glib::clone!(#[weak] …)`); una captura fuerte crea un ciclo y fuga memoria.
+- Un popover creado a mano se desactiva (`set_sensitive(false)`) justo antes de `unparent()`, en el mismo idle: oculto pero aún realizado puede recibir el foco de puntero de la ventana (movimiento sintético de GTK), y un popover sin padre que siga vivo con ese foco hace que GTK 4.14 desreferencie una superficie nula en la siguiente recolocación (`calibrate.rs`).
 - Nunca `if let … = state.borrow().x { state.borrow_mut() … }`: el préstamo temporal sigue vivo en el bloque y aborta.
 - `refresh()` actualiza en sitio y solo reconstruye una lista si cambian sus ids; `refresh_all()` solo al abrir documento. Durante un arrastre solo se repinta el lienzo y los textos de valor.
 - Operaciones compuestas van en `Editor::group` (un solo paso de deshacer); el «Deshacer» de un aviso usa `undo_action(rev)`, nunca `undo()` a ciegas.

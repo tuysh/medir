@@ -447,6 +447,94 @@ fn gui_calibration_popover_is_released() {
     );
 }
 
+/// Cerrar el popover de calibración con el puntero encima no debe dejar el
+/// foco de puntero de la ventana en un popover ya sin superficie.
+///
+/// Reproduce, sin herramientas de entrada, un SIGSEGV visto en GTK 4.14: si
+/// el contenido del popover se recoloca con el puntero encima, GTK pide un
+/// movimiento sintético para su superficie; si se entrega cuando el popover
+/// ya está oculto pero aún realizado, el foco de puntero pasa al propio
+/// popover y, al quitarle el padre, se queda en un widget sin superficie
+/// hasta que este se libere. Aquí la prueba conserva el popover (como
+/// podría hacerlo GTK de forma transitoria) y fuerza una recolocación de la
+/// ventana: `gtk_window_native_layout` desreferenciaba esa superficie nula.
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
+fn gui_calibration_popover_closed_under_pointer() {
+    let (_app, ui, dir) = setup();
+    ui.import_paths(vec![png(&dir, "a.png", 300, 300)]);
+    pump();
+    ui.set_tool(Tool::Calibrate);
+    ui.canvas_click(100.0, 100.0, 0);
+    ui.canvas_click(100.0, 200.0, 2000);
+    pump();
+    let popover = find::<gtk::Popover>(&ui.canvas, |_| true).unwrap();
+    let inside = gtk::EventControllerMotion::new();
+    popover.add_controller(inside.clone());
+
+    // Se lleva el popover bajo el puntero, esté donde esté en esta pantalla.
+    let pointer = WidgetExt::display(&ui.window)
+        .default_seat()
+        .and_then(|s| s.pointer());
+    let at = pointer.as_ref().and_then(|d| {
+        let (x, y, _) = ui.window.surface()?.device_position(d)?;
+        let (dx, dy) = ui.window.surface_transform();
+        let p = gtk::graphene::Point::new((x - dx) as f32, (y - dy) as f32);
+        ui.window.compute_point(&ui.canvas, &p)
+    });
+    if let Some(p) = at {
+        let rect = gdk::Rectangle::new(p.x() as i32 - 60, p.y() as i32 - 1, 2, 2);
+        popover.set_pointing_to(Some(&rect));
+        pump();
+    }
+    if !inside.contains_pointer() {
+        eprintln!("AVISO: el puntero no está sobre el popover; no se reproduce el caso");
+    }
+
+    // Recolocar el contenido deja pedido el movimiento sintético: se sigue
+    // en cuanto ocurre, sin dar tiempo a que GTK lo entregue.
+    let surface = popover.surface().unwrap();
+    let laid_out = Rc::new(std::cell::Cell::new(false));
+    let handler = surface.connect_layout(glib::clone!(
+        #[strong]
+        laid_out,
+        move |_, _, _| laid_out.set(true)
+    ));
+    popover.queue_resize();
+    let ctx = glib::MainContext::default();
+    for _ in 0..200 {
+        if laid_out.get() {
+            break;
+        }
+        if !ctx.iteration(false) {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+    surface.disconnect(handler);
+
+    let entry = find::<gtk::Entry>(&popover, |e| {
+        e.placeholder_text().is_some_and(|t| t == "Longitud real")
+    })
+    .unwrap();
+    entry.set_text("170");
+    button(&popover, "Aceptar").emit_clicked();
+    // El movimiento pendiente se entrega al vaciar eventos el reloj de
+    // fotogramas; tras la espera eso ocurre normalmente antes que el idle
+    // que suelta el popover (si no, la prueba pasa sin reproducir el caso).
+    surface
+        .frame_clock()
+        .request_phase(gdk::FrameClockPhase::FLUSH_EVENTS);
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    pump();
+    assert!(popover.parent().is_none(), "el popover sigue en el lienzo");
+    ui.window.queue_resize();
+    pump();
+    assert_eq!(
+        ui.state.borrow().active_image().unwrap().references().len(),
+        1
+    );
+}
+
 /// Crecimiento de memoria al repetir `refresh_all` (lo que ocurre tras
 /// cada edición).
 #[test]
