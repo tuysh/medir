@@ -5,7 +5,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gtk::prelude::*;
-use gtk::{gdk, gio, glib};
+use gtk::{gdk, gio, glib, pango};
 
 use crate::calibrate;
 use crate::canvas::{self, Canvas};
@@ -184,7 +184,6 @@ pub fn build(app: &gtk::Application) -> Rc<Ui> {
 
     let hint = gtk::Label::new(None);
     hint.add_css_class("hint");
-    hint.set_valign(gtk::Align::Center);
     hint.set_wrap(true);
     hint.set_max_width_chars(48);
     hint.set_xalign(0.0);
@@ -205,15 +204,20 @@ pub fn build(app: &gtk::Application) -> Rc<Ui> {
     let guide_back = guide_button("Atrás", "Vuelve al punto anterior (Retroceso)");
     let guide_skip = guide_button("Saltar", "Salta este punto (S)");
     let guide_finish = guide_button("Terminar", "Crea la ficha con lo marcado (Intro)");
-    let hint_bar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    let hint_bar = gtk::Box::new(gtk::Orientation::Vertical, 6);
     hint_bar.set_halign(gtk::Align::Start);
     hint_bar.set_valign(gtk::Align::End);
     hint_bar.set_margin_bottom(10);
     hint_bar.set_margin_start(10);
+    // Nunca llega a la barra de zoom (abajo a la derecha, ~220 px).
+    hint_bar.set_margin_end(230);
+    hint.set_halign(gtk::Align::Start);
+    hint.set_ellipsize(pango::EllipsizeMode::End);
+    guide_root.set_halign(gtk::Align::Start);
     // Sin la barra visible, el texto de ayuda deja pasar los clics.
     hint_bar.set_can_target(false);
-    hint_bar.append(&hint);
     hint_bar.append(&guide_root);
+    hint_bar.append(&hint);
     overlay.add_overlay(&hint_bar);
 
     let toast_revealer = gtk::Revealer::new();

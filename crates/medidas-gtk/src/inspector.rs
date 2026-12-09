@@ -48,6 +48,8 @@ fn note(text: &str) -> gtk::Label {
     let l = gtk::Label::new(Some(text));
     l.add_css_class("dim-label");
     l.set_wrap(true);
+    l.set_width_chars(1);
+    l.set_max_width_chars(30);
     l.set_xalign(0.0);
     l
 }
@@ -704,6 +706,8 @@ impl Ui {
             // tabla se actualiza en sitio, ver `update_sheet_panel`).
             let canon = gtk::Label::new(None);
             canon.set_wrap(true);
+            canon.set_width_chars(1);
+            canon.set_max_width_chars(30);
             canon.set_xalign(0.0);
             canon.set_selectable(true);
             let error = note("");
@@ -722,6 +726,8 @@ impl Ui {
         if panel == Panel::HeadRuler {
             let label = gtk::Label::new(None);
             label.set_wrap(true);
+            label.set_width_chars(1);
+            label.set_max_width_chars(30);
             label.set_xalign(0.0);
             label.set_selectable(true);
             sel_box.append(&label);
@@ -842,11 +848,13 @@ impl Ui {
                         label.add_css_class("dim-label");
                         label.set_xalign(0.0);
                         label.set_wrap(true);
+                        label.set_width_chars(1);
                         label.set_max_width_chars(18);
                         let text = gtk::Label::new(None);
                         text.set_xalign(0.0);
                         text.set_hexpand(true);
                         text.set_wrap(true);
+                        text.set_width_chars(1);
                         text.set_max_width_chars(24);
                         grid.attach(&label, 0, i as i32, 1, 1);
                         grid.attach(&text, 1, i as i32, 1, 1);

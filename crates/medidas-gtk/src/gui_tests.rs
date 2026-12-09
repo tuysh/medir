@@ -1334,3 +1334,46 @@ fn gui_sheet_keys() {
     assert!(ui.state.borrow().tool.is_sheet());
     assert_eq!(measurements(&ui), 0);
 }
+
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
+fn gui_inspector_width_is_stable_with_sheet_and_head_ruler() {
+    let (_app, ui, dir) = setup();
+    ui.window.set_default_size(1280, 800);
+    ui.import_paths(vec![png(&dir, "a.png", 400, 600)]);
+    pump();
+    let width = |ui: &Ui| (ui.inspector.root.width(), ui.canvas.width());
+    let before = width(&ui);
+    assert!(before.0 > 0, "el inspector no tiene ancho asignado");
+
+    ui.set_tool(Tool::Measure(ToolKind::HeadRuler));
+    ui.canvas_click(50.0, 20.0, 0);
+    ui.canvas_click(50.0, 50.0, 1000);
+    ui.canvas_click(50.0, 260.0, 2000);
+    pump();
+    assert!(find::<gtk::Label>(&ui.inspector.sel_box, |l| l
+        .text()
+        .starts_with("Canon más parecido"))
+    .is_some());
+    assert_eq!(width(&ui), before, "cambió con la regla de cabezas");
+
+    ui.set_tool(Tool::Measure(ToolKind::Sheet));
+    let pts = [
+        (50.0, 10.0),
+        (50.0, 280.0),
+        (50.0, 40.0),
+        (30.0, 60.0),
+        (70.0, 60.0),
+        (80.0, 90.0),
+        (85.0, 120.0),
+        (50.0, 130.0),
+        (50.0, 150.0),
+        (50.0, 200.0),
+    ];
+    for (i, (x, y)) in pts.iter().enumerate() {
+        ui.canvas_click(*x, *y, 10_000 + i as u32 * 1000);
+    }
+    pump();
+    assert!(find::<gtk::Grid>(&ui.inspector.sel_box, |_| true).is_some());
+    assert_eq!(width(&ui), before, "cambió con la ficha");
+}

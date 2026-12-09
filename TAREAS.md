@@ -141,7 +141,7 @@ sus proporciones.
 - [x] Inspector: tabla de la ficha al seleccionarla, actualizada en sitio al
       arrastrar.
 - [x] Tests de interfaz: flujo completo, saltar puntos, retroceder, deshacer.
-- [ ] La barra del modo guiado no se monta sobre los controles de zoom y el
+- [x] La barra del modo guiado no se monta sobre los controles de zoom y el
       panel derecho no cambia de ancho al seleccionar una ficha o una regla.
 
 **Cierre**
