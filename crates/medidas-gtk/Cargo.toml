@@ -16,3 +16,6 @@ path = "src/main.rs"
 [dependencies]
 medidas-core = { path = "../medidas-core" }
 gtk = { package = "gtk4", version = "0.11", features = ["v4_14"] }
+
+# Codificación PNG por fragmentos para la exportación SVG.
+cairo-rs = { version = "0.22", features = ["png"] }

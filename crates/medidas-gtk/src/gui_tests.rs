@@ -2706,3 +2706,51 @@ fn gui_circle_ellipse_and_configurable_division() {
     ui.undo();
     assert_eq!(parts(), 3);
 }
+
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
+fn gui_exports_active_image_and_copies_the_report() {
+    let (_app, ui, dir) = setup();
+    ui.import_paths(vec![
+        png(&dir, "Frente.png", 96, 80),
+        png(&dir, "Perfil.png", 96, 80),
+    ]);
+    let measure = add_distance(&ui, (15.0, 20.0), (45.0, 60.0));
+    {
+        let mut st = ui.state.borrow_mut();
+        let id = st.active.unwrap();
+        st.editor
+            .rename_measurement(id, measure, "Distancia <A>")
+            .unwrap();
+    }
+    ui.refresh_all();
+    pump();
+    gio::prelude::ActionGroupExt::activate_action(&ui.window, "copy-report", None);
+    let copied = glib::MainContext::default()
+        .block_on(ui.window.clipboard().read_text_future())
+        .unwrap()
+        .unwrap();
+    assert!(copied.contains("Distancia <A>"));
+
+    let st = ui.state.borrow();
+    let img = st.active_image().unwrap();
+    let raster = st.raster.as_ref().unwrap();
+    let destination = dir.join("ficha.svg");
+    medidas_core::adapters::write_atomic(&destination, |out| {
+        crate::export::write_svg(out, st.editor.document(), img, &raster.surface)
+    })
+    .unwrap();
+    let svg = std::fs::read_to_string(destination).unwrap();
+    assert!(svg.contains("Distancia &lt;A&gt;"));
+    assert!(svg.contains("<polyline"));
+    let png = svg
+        .split_once("data:image/png;base64,")
+        .unwrap()
+        .1
+        .split('"')
+        .next()
+        .unwrap();
+    let bytes = glib::Bytes::from_owned(glib::base64_decode(png));
+    let decoded = gdk::Texture::from_bytes(&bytes).unwrap();
+    assert_eq!((decoded.width(), decoded.height()), (96, 80));
+}

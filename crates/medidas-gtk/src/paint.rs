@@ -31,7 +31,7 @@ struct Label {
 /// memoria; la textura decodificada se suelta al convertir).
 pub struct Raster {
     pub id: ImageId,
-    surface: cairo::ImageSurface,
+    pub(crate) surface: cairo::ImageSurface,
     /// Sin canal alfa: se pinta sin fondo debajo.
     opaque: bool,
 }

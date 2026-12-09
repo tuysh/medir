@@ -1,3 +1,5 @@
+use crate::adapters::atomic::temp_path;
+use std::fs;
 use std::path::PathBuf;
 
 use super::crc::Crc32;

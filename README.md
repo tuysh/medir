@@ -8,6 +8,18 @@ se guardan en un formato propio con extensión `.lum`.
 Hecha en Rust con GTK 4, para Linux y Windows, y con el consumo de memoria como
 prioridad.
 
+## Herramientas y exportación
+
+- **Guías (G).** Clic para una horizontal, Mayús + clic para una vertical.
+  Marca una horizontal como suelo desde el inspector. Mantén Ctrl para
+  colocar o arrastrar un punto sin ajustar a las guías.
+- **Círculo, elipse y división.** Marca el centro y borde, las esquinas
+  opuestas o los extremos del segmento. Cambia el número de partes en el
+  inspector.
+- **Exportar ficha.** En el menú de la ventana puedes copiar la tabla de
+  la imagen activa, guardarla como CSV o texto, o exportar la imagen SVG
+  con las anotaciones.
+
 ## Descargas
 
 Cada versión publicada tiene sus binarios en la página **Releases** del

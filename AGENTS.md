@@ -99,3 +99,8 @@ Antes de editar, comprueba la rama y los PR relacionados. Mantén una
 función por PR y actualiza [TAREAS.md](TAREAS.md) con las comprobaciones.
 Los commits usan `área: descripción` en español. Las pruebas con Xvfb
 cubren la interfaz Linux en X11.
+
+La exportación de CSV y texto usa los resultados del núcleo. El SVG
+codifica la superficie Cairo activa por fragmentos. Mantén una sola
+imagen decodificada en memoria. Las exportaciones comparten la escritura
+atómica del guardado de documentos.
