@@ -2,10 +2,12 @@ use std::fmt;
 use std::sync::Arc;
 
 use super::calibration::{self, path_sigma};
+use super::guide;
 use super::units::scale_estimate;
 use super::{
-    normalize_name, Calibration, CustomUnit, Dimension, DomainError, Estimate, ImageId, LengthUnit,
-    Measurement, MeasurementId, Quantity, Reference, ReferenceId, Unit, UnitId,
+    normalize_name, Calibration, CustomUnit, Dimension, DomainError, Estimate, Guide, GuideId,
+    GuideOrientation, ImageId, LengthUnit, Measurement, MeasurementId, Point, Quantity, Reference,
+    ReferenceId, Unit, UnitId, MAX_GUIDES,
 };
 
 /// Bytes codificados (PNG, JPEG…) de una imagen, tal como se importaron. El
@@ -83,8 +85,8 @@ pub struct ImageParts {
 }
 
 /// Imagen de referencia del documento, con su calibración propia (cada
-/// imagen tiene su escala de píxel), sus unidades personalizadas y sus
-/// medidas.
+/// imagen tiene su escala de píxel), sus unidades personalizadas, sus
+/// medidas y sus líneas guía (con el suelo opcional).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ReferenceImage {
     id: ImageId,
@@ -96,6 +98,9 @@ pub struct ReferenceImage {
     references: Vec<Reference>,
     custom_units: Vec<CustomUnit>,
     measurements: Vec<Measurement>,
+    guides: Vec<Guide>,
+    /// Guía horizontal de `guides` que hace de suelo.
+    ground: Option<GuideId>,
 }
 
 impl ReferenceImage {
@@ -137,7 +142,35 @@ impl ReferenceImage {
             references: parts.references,
             custom_units: parts.custom_units,
             measurements: parts.measurements,
+            guides: Vec::new(),
+            ground: None,
         })
+    }
+
+    /// Completa una imagen reconstruida con [`ReferenceImage::restore`] con
+    /// sus guías y su suelo (persistencia). Rechaza más de [`MAX_GUIDES`]
+    /// guías ([`DomainError::TooManyGuides`]), posiciones fuera de la imagen
+    /// ([`DomainError::GuideOutsideImage`]) y un suelo que no es una guía de
+    /// la lista ([`DomainError::UnknownGuide`]) o no es horizontal
+    /// ([`DomainError::GroundNotHorizontal`]). La unicidad de ids la
+    /// comprueba [`super::Document::restore`].
+    pub fn with_guides(
+        mut self,
+        guides: Vec<Guide>,
+        ground: Option<GuideId>,
+    ) -> Result<Self, DomainError> {
+        if guides.len() > MAX_GUIDES {
+            return Err(DomainError::TooManyGuides { max: MAX_GUIDES });
+        }
+        for g in &guides {
+            self.check_guide_position(g.orientation(), g.position())?;
+        }
+        if let Some(id) = ground {
+            check_ground(&guides, id)?;
+        }
+        self.guides = guides;
+        self.ground = ground;
+        Ok(self)
     }
 
     pub fn id(&self) -> ImageId {
@@ -188,6 +221,56 @@ impl ReferenceImage {
 
     pub fn measurement(&self, id: MeasurementId) -> Option<&Measurement> {
         self.measurements.iter().find(|m| m.id() == id)
+    }
+
+    /// Líneas guía de la imagen, en orden de creación.
+    pub fn guides(&self) -> &[Guide] {
+        &self.guides
+    }
+
+    pub fn guide(&self, id: GuideId) -> Option<&Guide> {
+        self.guides.iter().find(|g| g.id() == id)
+    }
+
+    /// Guía horizontal que hace de suelo, si hay.
+    pub fn ground(&self) -> Option<GuideId> {
+        self.ground
+    }
+
+    /// Nombre por defecto para una guía nueva: «Guía 3».
+    pub fn suggest_guide_name(&self) -> String {
+        guide::suggest_name(&self.guides)
+    }
+
+    /// Comprueba que una guía con esa orientación puede estar en
+    /// `position`: finita y dentro de la imagen (`0 ..= alto` si es
+    /// horizontal, `0 ..= ancho` si es vertical).
+    pub fn check_guide_position(
+        &self,
+        orientation: GuideOrientation,
+        position: f64,
+    ) -> Result<(), DomainError> {
+        let extent = match orientation {
+            GuideOrientation::Horizontal => self.height,
+            GuideOrientation::Vertical => self.width,
+        };
+        // `contains` es falso para NaN; ±∞ quedan fuera del rango.
+        if (0.0..=f64::from(extent)).contains(&position) {
+            Ok(())
+        } else {
+            Err(DomainError::GuideOutsideImage)
+        }
+    }
+
+    /// Ajusta `point` a las guías de la imagen: su `y` pasa a la de la
+    /// horizontal más cercana si está a `tolerance_px` o menos (píxeles de
+    /// imagen), y su `x` a la de la vertical más cercana con la misma regla;
+    /// cada eje por separado, así que un punto puede pegarse a una
+    /// horizontal y a una vertical a la vez. A igual distancia gana la
+    /// primera de [`ReferenceImage::guides`]. Sin guías, o con una
+    /// tolerancia ≤ 0 o no finita, devuelve el punto tal cual.
+    pub fn snap_to_guides(&self, point: Point, tolerance_px: f64) -> Point {
+        guide::snap(&self.guides, point, tolerance_px)
     }
 
     /// Calibración combinada de las referencias, o `None` sin referencias.
@@ -321,5 +404,81 @@ impl ReferenceImage {
             .iter_mut()
             .find(|m| m.id() == id)
             .ok_or(DomainError::UnknownMeasurement(id))
+    }
+
+    pub(crate) fn guide_mut(&mut self, id: GuideId) -> Result<&mut Guide, DomainError> {
+        self.guides
+            .iter_mut()
+            .find(|g| g.id() == id)
+            .ok_or(DomainError::UnknownGuide(id))
+    }
+
+    /// Inserta una guía en `index` (recortado al final) y, con `ground`, la
+    /// hace suelo. Falla sin tocar nada si ya hay [`MAX_GUIDES`], si
+    /// `ground` y la imagen ya tiene suelo o la guía no es horizontal.
+    pub(crate) fn insert_guide(
+        &mut self,
+        index: usize,
+        guide: Guide,
+        ground: bool,
+    ) -> Result<(), DomainError> {
+        if self.guides.len() >= MAX_GUIDES {
+            return Err(DomainError::TooManyGuides { max: MAX_GUIDES });
+        }
+        if ground {
+            if self.ground.is_some() {
+                return Err(DomainError::GroundAlreadySet);
+            }
+            if guide.orientation() != GuideOrientation::Horizontal {
+                return Err(DomainError::GroundNotHorizontal);
+            }
+            self.ground = Some(guide.id());
+        }
+        let index = index.min(self.guides.len());
+        self.guides.insert(index, guide);
+        Ok(())
+    }
+
+    /// Quita una guía; si era el suelo, la imagen se queda sin suelo.
+    /// Devuelve su posición en la lista, la guía y si era el suelo.
+    pub(crate) fn remove_guide(
+        &mut self,
+        id: GuideId,
+    ) -> Result<(usize, Guide, bool), DomainError> {
+        let index = self
+            .guides
+            .iter()
+            .position(|g| g.id() == id)
+            .ok_or(DomainError::UnknownGuide(id))?;
+        let was_ground = self.ground == Some(id);
+        if was_ground {
+            self.ground = None;
+        }
+        Ok((index, self.guides.remove(index), was_ground))
+    }
+
+    /// Cambia el suelo (validado: guía horizontal de la imagen) y devuelve
+    /// el anterior.
+    pub(crate) fn replace_ground(
+        &mut self,
+        ground: Option<GuideId>,
+    ) -> Result<Option<GuideId>, DomainError> {
+        if let Some(id) = ground {
+            check_ground(&self.guides, id)?;
+        }
+        Ok(std::mem::replace(&mut self.ground, ground))
+    }
+}
+
+/// `id` es una guía horizontal de `guides`.
+fn check_ground(guides: &[Guide], id: GuideId) -> Result<(), DomainError> {
+    let g = guides
+        .iter()
+        .find(|g| g.id() == id)
+        .ok_or(DomainError::UnknownGuide(id))?;
+    if g.orientation() == GuideOrientation::Horizontal {
+        Ok(())
+    } else {
+        Err(DomainError::GroundNotHorizontal)
     }
 }

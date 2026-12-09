@@ -9,6 +9,7 @@ mod calibration;
 mod document;
 mod error;
 mod geometry;
+mod guide;
 mod image;
 mod lineup;
 mod measurement;
@@ -21,9 +22,10 @@ pub use calibration::{
     DEFAULT_MARKING_ERROR_PX, DISCREPANCY_WARNING, MAX_MARKING_ERROR_PX, MAX_PATH_POINTS,
     MAX_REAL_LENGTH,
 };
-pub use document::{Document, ImageId, MeasurementId, ReferenceId, UnitId};
+pub use document::{Document, GuideId, ImageId, MeasurementId, ReferenceId, UnitId};
 pub use error::DomainError;
 pub use geometry::{Point, MAX_COORDINATE, MIN_LENGTH_PX};
+pub use guide::{Guide, GuideLevel, GuideOrientation, MAX_GUIDES};
 pub use image::{ImageBytes, ImageParts, ReferenceImage};
 pub use lineup::{Comparison, ComparisonRow, Contender, MAX_LINEUP};
 pub use measurement::{Bwh, GirthReading, Measurement, Reading, SheetReading, SheetValue};

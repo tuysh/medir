@@ -8,8 +8,9 @@ use super::history::History;
 use super::ports::DocumentStore;
 use crate::domain::{
     normalize_name, validate_marking_error, Axis, CustomUnit, Document, DomainError, Girth,
-    GirthZone, ImageBytes, ImageId, Measurement, MeasurementId, Point, Preset, RealLength,
-    Reference, ReferenceId, ReferenceImage, ReferenceSource, Shape, Unit, UnitId, MAX_LINEUP,
+    GirthZone, Guide, GuideId, GuideOrientation, ImageBytes, ImageId, Measurement, MeasurementId,
+    Point, Preset, RealLength, Reference, ReferenceId, ReferenceImage, ReferenceSource, Shape,
+    Unit, UnitId, MAX_GUIDES, MAX_LINEUP,
 };
 
 /// Entradas de deshacer que se conservan por defecto. Cada entrada ocupa
@@ -43,12 +44,13 @@ impl<E: std::error::Error + 'static> std::error::Error for SaveError<E> {
     }
 }
 
-/// Punto que se está arrastrando: los movimientos consecutivos del mismo
-/// punto se fusionan en una sola entrada de deshacer.
+/// Punto o guía que se está arrastrando: los movimientos consecutivos del
+/// mismo elemento se fusionan en una sola entrada de deshacer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Gesture {
     MeasurementPoint(ImageId, MeasurementId, usize),
     ReferencePoint(ImageId, ReferenceId, usize),
+    Guide(ImageId, GuideId),
 }
 
 /// Documento abierto con su historial y su ruta. Toda modificación pasa por
@@ -172,7 +174,7 @@ impl Editor {
 
     /// ¿Se puede deshacer la acción que dejó el documento en `revision`?
     /// Siempre si fue la última; si hubo cambios después, solo si es una
-    /// alta o baja de un elemento entero (imagen, medida, unidad) que no
+    /// alta o baja de un elemento entero (imagen, medida, unidad, guía) que no
     /// pisa lo hecho después.
     pub fn can_undo_action(&self, revision: u64) -> bool {
         self.history.can_undo_action(&self.document, revision)
@@ -637,6 +639,115 @@ impl Editor {
         Ok(())
     }
 
+    // ----- Guías -----
+
+    fn guide(&self, image: ImageId, id: GuideId) -> Result<&Guide, DomainError> {
+        self.image(image)?
+            .guide(id)
+            .ok_or(DomainError::UnknownGuide(id))
+    }
+
+    /// Añade al final de las guías de la imagen una guía con nombre por
+    /// defecto («Guía 3») en `position` (`y` si es horizontal, `x` si es
+    /// vertical; píxeles de imagen, dentro de ella:
+    /// [`DomainError::GuideOutsideImage`]). Como mucho [`MAX_GUIDES`] por
+    /// imagen ([`DomainError::TooManyGuides`]). Un paso de deshacer.
+    pub fn add_guide(
+        &mut self,
+        image: ImageId,
+        orientation: GuideOrientation,
+        position: f64,
+    ) -> Result<GuideId, DomainError> {
+        let img = self.image(image)?;
+        img.check_guide_position(orientation, position)?;
+        if img.guides().len() >= MAX_GUIDES {
+            return Err(DomainError::TooManyGuides { max: MAX_GUIDES });
+        }
+        let name = img.suggest_guide_name();
+        let id = GuideId::from_raw(self.document.alloc_id()?);
+        let guide = Guide::new(id, name, orientation, position)?;
+        self.commit(Change::InsertGuide {
+            image,
+            index: usize::MAX,
+            guide,
+            ground: false,
+        })?;
+        Ok(id)
+    }
+
+    /// Lleva una guía a `position` (validada como en
+    /// [`Editor::add_guide`]). Los movimientos seguidos de la misma guía
+    /// (un arrastre) se fusionan en un solo paso de deshacer hasta que se
+    /// llame a [`Editor::finish_gesture`] o se haga otra operación. Nada si
+    /// no cambia.
+    pub fn move_guide(
+        &mut self,
+        image: ImageId,
+        id: GuideId,
+        position: f64,
+    ) -> Result<(), DomainError> {
+        let g = self.guide(image, id)?;
+        self.image(image)?
+            .check_guide_position(g.orientation(), position)?;
+        if g.position() == position {
+            return Ok(());
+        }
+        let gesture = Gesture::Guide(image, id);
+        if self.gesture == Some(gesture) {
+            let g = self.document.image_mut(image)?.guide_mut(id)?;
+            g.replace_position(position);
+            self.history.touch();
+            return Ok(());
+        }
+        self.commit(Change::SetGuidePosition {
+            image,
+            id,
+            position,
+        })?;
+        self.gesture = Some(gesture);
+        Ok(())
+    }
+
+    pub fn rename_guide(
+        &mut self,
+        image: ImageId,
+        id: GuideId,
+        name: impl Into<String>,
+    ) -> Result<(), DomainError> {
+        let name = normalize_name(name.into())?;
+        if self.guide(image, id)?.name() == name {
+            return Ok(());
+        }
+        self.commit(Change::SetGuideName { image, id, name })
+    }
+
+    /// Borra una guía. Si era el suelo, la imagen se queda sin suelo en el
+    /// mismo paso de deshacer (deshacer devuelve guía y suelo).
+    pub fn remove_guide(&mut self, image: ImageId, id: GuideId) -> Result<(), DomainError> {
+        self.commit(Change::RemoveGuide { image, id })
+    }
+
+    /// Elige el suelo de la imagen (una guía horizontal suya:
+    /// [`DomainError::UnknownGuide`], [`DomainError::GroundNotHorizontal`])
+    /// o lo quita con `None`. Un paso de deshacer; nada si no cambia.
+    pub fn set_ground(
+        &mut self,
+        image: ImageId,
+        ground: Option<GuideId>,
+    ) -> Result<(), DomainError> {
+        let img = self.image(image)?;
+        if let Some(id) = ground {
+            let g = img.guide(id).ok_or(DomainError::UnknownGuide(id))?;
+            if g.orientation() != GuideOrientation::Horizontal {
+                return Err(DomainError::GroundNotHorizontal);
+            }
+        }
+        if img.ground() == ground {
+            return Ok(());
+        }
+        self.commit(Change::SetGround { image, ground })
+    }
+
     /// Cierra el arrastre en curso: el siguiente movimiento abrirá un paso
     /// de deshacer nuevo. Llamar al soltar el ratón.
     pub fn finish_gesture(&mut self) {
@@ -747,6 +858,8 @@ fn length_path(shape: &Shape) -> Result<Vec<Point>, DomainError> {
 
 #[cfg(test)]
 mod girth_tests;
+#[cfg(test)]
+mod guide_tests;
 #[cfg(test)]
 mod lineup_tests;
 #[cfg(test)]

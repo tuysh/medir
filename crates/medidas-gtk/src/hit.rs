@@ -1,7 +1,7 @@
 //! Qué hay bajo el cursor: tiradores (puntos) y cuerpos (trazos) de
 //! medidas y referencias. Función pura sobre el modelo del núcleo.
 
-use medidas_core::{MeasurementId, Point, ReferenceId, ReferenceImage};
+use medidas_core::{GuideId, MeasurementId, Point, ReferenceId, ReferenceImage};
 
 use crate::shapes::outline;
 use crate::view::View;
@@ -16,6 +16,7 @@ pub const BODY_RADIUS: f64 = 6.0;
 pub enum Owner {
     Measurement(MeasurementId),
     Reference(ReferenceId),
+    Guide(GuideId),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -119,7 +120,28 @@ pub fn pick(
             }
         }
     }
-    best.map(|(_, t)| t)
+    best.map(|(_, t)| t).or_else(|| {
+        let point = view.to_image(cursor.0, cursor.1);
+        if !(0.0..=f64::from(image.width())).contains(&point.x)
+            || !(0.0..=f64::from(image.height())).contains(&point.y)
+        {
+            return None;
+        }
+        image
+            .guides()
+            .iter()
+            .filter_map(|guide| {
+                let (coordinate, offset) = match guide.orientation() {
+                    medidas_core::GuideOrientation::Horizontal => (cursor.1, view.offset_y),
+                    medidas_core::GuideOrientation::Vertical => (cursor.0, view.offset_x),
+                };
+                let distance = (coordinate - (guide.position() * view.zoom + offset)).abs();
+                (distance <= BODY_RADIUS)
+                    .then_some((distance, Target::Body(Owner::Guide(guide.id()))))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, t)| t)
+    })
 }
 
 /// Variante para elegir solo medidas (herramienta Proporción).
@@ -130,7 +152,7 @@ pub fn pick_measurement(
 ) -> Option<MeasurementId> {
     match pick(image, view, cursor, None)?.owner() {
         Owner::Measurement(id) => Some(id),
-        Owner::Reference(_) => None,
+        Owner::Reference(_) | Owner::Guide(_) => None,
     }
 }
 

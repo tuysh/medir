@@ -174,6 +174,7 @@ impl Ui {
                 let exists = |owner: Owner| match owner {
                     Owner::Measurement(id) => img.measurement(id).is_some(),
                     Owner::Reference(id) => img.reference(id).is_some(),
+                    Owner::Guide(id) => img.guide(id).is_some(),
                 };
                 if st.selection.is_some_and(|o| !exists(o)) {
                     st.selection = None;
@@ -341,17 +342,63 @@ impl Ui {
     // ----- Colocar puntos -----
 
     /// Clic con una herramienta activa (no la de seleccionar).
+    #[cfg(test)]
     pub fn canvas_click(self: &Rc<Self>, x: f64, y: f64, time: u32) {
+        self.canvas_click_with_modifiers(x, y, time, gtk::gdk::ModifierType::empty());
+    }
+
+    pub(crate) fn canvas_click_with_modifiers(
+        self: &Rc<Self>,
+        x: f64,
+        y: f64,
+        time: u32,
+        mods: gtk::gdk::ModifierType,
+    ) {
         let tool = self.state.borrow().tool;
         match tool {
             Tool::Select => {}
             Tool::Measure(ToolKind::Ratio) => self.ratio_click(x, y),
-            Tool::Measure(ToolKind::Sheet) => self.sheet_click(x, y),
-            Tool::Calibrate | Tool::Measure(_) => self.place_point(tool, x, y, time),
+            Tool::Guide => {
+                self.place_guide(x, y, mods.contains(gtk::gdk::ModifierType::SHIFT_MASK))
+            }
+            Tool::Measure(ToolKind::Sheet) => self.sheet_click(x, y, mods),
+            Tool::Calibrate | Tool::Measure(_) => self.place_point(tool, x, y, time, mods),
         }
     }
 
-    fn place_point(self: &Rc<Self>, tool: Tool, x: f64, y: f64, time: u32) {
+    fn place_guide(self: &Rc<Self>, x: f64, y: f64, vertical: bool) {
+        use medidas_core::GuideOrientation::{Horizontal, Vertical};
+        let result = {
+            let mut st = self.state.borrow_mut();
+            let Some(img) = st.active_image().filter(|_| !st.calibration_open) else {
+                return;
+            };
+            let image = img.id();
+            let p = clamp_to_image(st.view.to_image(x, y), img.width(), img.height());
+            let (orientation, position) = if vertical {
+                (Vertical, p.x)
+            } else {
+                (Horizontal, p.y)
+            };
+            st.editor.add_guide(image, orientation, position).map(|id| {
+                st.selection = Some(Owner::Guide(id));
+                st.tool = Tool::Select;
+            })
+        };
+        if let Err(error) = result {
+            self.toast(&error.to_string());
+        }
+        self.refresh();
+    }
+
+    fn place_point(
+        self: &Rc<Self>,
+        tool: Tool,
+        x: f64,
+        y: f64,
+        time: u32,
+        mods: gtk::gdk::ModifierType,
+    ) {
         let Some((min, max)) = tool.points() else {
             return;
         };
@@ -361,7 +408,7 @@ impl Ui {
                 return;
             }
             let Some(img) = st.active_image() else { return };
-            let (w, h) = (img.width(), img.height());
+            let point = crate::canvas::point_on_image(img, st.view, x, y, mods);
             let click = Click {
                 time_ms: time,
                 x,
@@ -383,8 +430,7 @@ impl Ui {
                 // cuenta como primer clic de un posible doble clic.
                 false
             } else {
-                let p = clamp_to_image(st.view.to_image(x, y), w, h);
-                st.pending.push(p);
+                st.pending.push(point);
                 let n = st.pending.len();
                 n >= max || (tool == Tool::Calibrate && n == 2)
             }
@@ -422,7 +468,7 @@ impl Ui {
         match tool {
             Tool::Calibrate => calibrate::show(self, pending, by_click),
             Tool::Measure(kind) => self.commit_measure(kind),
-            Tool::Select => {}
+            Tool::Select | Tool::Guide => {}
         }
     }
 
@@ -465,14 +511,13 @@ impl Ui {
 
     /// Clic con la ficha guiada: marca el punto que toca; con los diez
     /// marcados crea la ficha.
-    fn sheet_click(self: &Rc<Self>, x: f64, y: f64) {
+    fn sheet_click(self: &Rc<Self>, x: f64, y: f64, mods: gtk::gdk::ModifierType) {
         let complete = {
             let mut st = self.state.borrow_mut();
             if st.calibration_open {
                 return;
             }
             let Some(img) = st.active_image() else { return };
-            let (w, h) = (img.width(), img.height());
             // Un clic sobre el último punto marcado no añade uno repetido.
             let near_last = st
                 .sheet
@@ -483,7 +528,7 @@ impl Ui {
             if near_last {
                 return;
             }
-            let p = clamp_to_image(st.view.to_image(x, y), w, h);
+            let p = crate::canvas::point_on_image(img, st.view, x, y, mods);
             st.sheet.mark(p);
             st.sheet.is_complete()
         };
@@ -635,6 +680,7 @@ impl Ui {
                     .editor
                     .remove_reference(img, id)
                     .map(|_| "Referencia eliminada"),
+                Owner::Guide(id) => st.editor.remove_guide(img, id).map(|_| "Guía eliminada"),
             };
             st.selection = None;
             result.map_err(|e| e.to_string())
@@ -694,6 +740,7 @@ fn hint_for(st: &State) -> String {
                 "Elige una herramienta a la izquierda para empezar a medir".to_owned()
             }
         }
+        Tool::Guide => "Guía · Clic para horizontal, Mayús + clic para vertical".into(),
         Tool::Calibrate => match st.pending.len() {
             0 => "Calibrar: marca los extremos de algo cuyo tamaño real conoces".to_owned(),
             1 => "Calibrar: marca el segundo extremo".to_owned(),

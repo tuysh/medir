@@ -320,6 +320,39 @@ fn draw_overlays(st: &State, cr: &cairo::Context, labels: &mut Vec<Label>) {
     let screen =
         |pts: &[Point]| -> Vec<(f64, f64)> { pts.iter().map(|p| view.to_screen(*p)).collect() };
 
+    for guide in img.guides() {
+        let selected = st.selection == Some(Owner::Guide(guide.id()));
+        let ground = img.ground() == Some(guide.id());
+        let points = crate::guides::guide_points(img, guide);
+        let pts = screen(&points);
+        let color = if selected {
+            SELECTED
+        } else if ground {
+            (1.0, 0.75, 0.36)
+        } else {
+            (0.49, 0.78, 0.96)
+        };
+        stroke_path(
+            cr,
+            &pts,
+            false,
+            color,
+            if selected || ground { 2.5 } else { 1.5 },
+            !ground,
+        );
+        let (x, y) = pts[0];
+        labels.push(Label {
+            text: format!(
+                "{} · {}",
+                guide.name(),
+                crate::guides::level_text(doc, img.id(), guide.id())
+            ),
+            x,
+            y,
+            selected,
+        });
+    }
+
     for r in img.references() {
         let selected = st.selection == Some(Owner::Reference(r.id()));
         let pts = screen(r.points());

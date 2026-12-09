@@ -31,6 +31,7 @@ struct GirthWidgets {
 
 pub struct Inspector {
     pub root: gtk::ScrolledWindow,
+    pub guides: crate::guides::GuidePanel,
     pub scale_status: gtk::Label,
     pub scale_warn: gtk::Label,
     pub refs_list: gtk::ListBox,
@@ -155,6 +156,8 @@ impl Inspector {
 
         let sel_box = gtk::Box::new(gtk::Orientation::Vertical, 6);
         content.append(&sel_box);
+        let guides = crate::guides::GuidePanel::new();
+        content.append(&guides.root);
 
         let root = gtk::ScrolledWindow::new();
         root.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
@@ -163,6 +166,7 @@ impl Inspector {
         root.set_child(Some(&content));
         Self {
             root,
+            guides,
             scale_status,
             scale_warn,
             refs_list,
@@ -186,6 +190,7 @@ impl Inspector {
 
 pub fn connect(ui: &Rc<Ui>) {
     let insp = &ui.inspector;
+    crate::guides::connect(ui);
     insp.calibrate.connect_clicked(glib::clone!(
         #[weak]
         ui,
@@ -315,6 +320,7 @@ impl Ui {
         self.update_units(rebuild);
         self.update_measurements(rebuild);
         self.update_bwh();
+        self.update_guides(rebuild);
         self.updating.set(false);
         self.sync_selection_with(rebuild);
     }
@@ -685,7 +691,15 @@ impl Ui {
             }
             _ => None,
         };
-        for (list, row) in [(&insp.refs_list, ref_row), (&insp.meas_list, meas_row)] {
+        let guide_row = match selection {
+            Some(Owner::Guide(id)) => insp.guides.row(id),
+            _ => None,
+        };
+        for (list, row) in [
+            (&insp.refs_list, ref_row),
+            (&insp.meas_list, meas_row),
+            (&insp.guides.list, guide_row),
+        ] {
             match row {
                 Some(row) if !row.is_selected() => list.select_row(Some(&row)),
                 Some(_) => {}
@@ -694,6 +708,7 @@ impl Ui {
         }
         self.updating.set(false);
         self.update_selected_panel(rebuild);
+        self.update_guide_controls();
     }
 
     /// Acciones de la medida seleccionada (revelado progresivo: solo
