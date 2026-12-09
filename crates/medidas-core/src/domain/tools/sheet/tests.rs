@@ -787,3 +787,80 @@ fn shape_and_sheet_stay_small() {
     assert!(sheet <= std::mem::size_of::<HeadRuler>());
     assert!(shape <= 56, "Shape creció: {shape}");
 }
+
+// --- Añadidos por el verificador (sin confirmar) ---
+
+/// Con un solo extra, uno de los extremos de la altura total es un extremo
+/// del eje (la base sin planta, la coronilla sin punto más alto): el margen
+/// sigue siendo el exacto de primer orden.
+#[test]
+fn total_height_margin_with_a_single_extra() {
+    let base = [
+        (Crown, p(10.0, 5.0)),
+        (Ground, p(70.0, 805.0)),
+        (Chin, p(25.0, 110.0)),
+    ];
+    let only_top = {
+        let mut v = base.to_vec();
+        v.push((Top, p(-5.0, -50.0)));
+        v
+    };
+    let only_sole = {
+        let mut v = base.to_vec();
+        v[1].1 = p(80.0, 835.0);
+        v.push((Sole, p(62.0, 806.0)));
+        v
+    };
+    type Field = fn(&SheetEstimates) -> Option<Estimate>;
+    let fields: [(&str, Field); 3] = [
+        ("total_height", |r| r.total_height),
+        ("top_extra", |r| r.top_extra),
+        ("bottom_extra", |r| r.bottom_extra),
+    ];
+    for pts in [only_top, only_sole] {
+        let s = sheet(&pts);
+        let r = est(&s, 1.5);
+        for (name, field) in fields {
+            let Some(got) = field(&r) else { continue };
+            let want = numeric_margin(&s, |q| field(q).unwrap().value, 1.5);
+            assert!(
+                (got.margin - want).abs() < 1e-6 * want,
+                "{name}: {} ≠ {want}",
+                got.margin
+            );
+        }
+        // La altura total es la suma de sus partes a lo largo del eje.
+        let total = r.total_height.unwrap().value;
+        let parts = r.stature.value
+            + r.top_extra.map_or(0.0, |e| e.value)
+            + r.bottom_extra.map_or(0.0, |e| e.value);
+        assert!(close(total, parts), "{total} ≠ {parts}");
+        assert!(total >= r.stature.value);
+    }
+}
+
+/// Una ficha con solo los diez puntos antiguos da los mismos valores que
+/// antes: sin extras ni altura total, y la base es el suelo.
+#[test]
+fn old_sheet_has_no_extras_and_ground_is_base() {
+    let s = sheet(&full());
+    assert_eq!(s.base(), s.ground());
+    let r = est(&s, 1.0);
+    assert_eq!(extras(&r), [None, None, None]);
+    assert_eq!(r.stature.value, 800.0);
+}
+
+/// Planta por encima del mentón: el cuerpo queda «cortado»; cabeza, niveles
+/// por debajo de la planta y pierna desaparecen, y el extra de abajo y la
+/// altura total no se inventan valores negativos.
+#[test]
+fn sole_above_chin_leaves_body_values_empty() {
+    let pts = with_point(full(), Sole, p(100.0, 50.0));
+    let r = est(&sheet(&pts), 0.0);
+    assert_eq!(r.stature.value, 50.0);
+    assert_eq!(r.head, None);
+    assert_eq!(r.leg, None);
+    assert_eq!(r.waist_height, None);
+    assert_eq!(r.bottom_extra.map(|e| e.value), Some(750.0));
+    assert_eq!(r.total_height.map(|e| e.value), Some(800.0));
+}
