@@ -206,6 +206,11 @@ fn draw(cr: &cairo::Context, tool: Tool, w: f64, h: f64, c: &gdk::RGBA) {
                 line(&[(x, 6.5), (x, 10.0)]);
             }
         }
+        Tool::Guide => {
+            line(&[(2.0, 12.0), (18.0, 12.0)]);
+            line(&[(8.0, 3.0), (8.0, 17.0)]);
+            dot(8.0, 12.0);
+        }
         Tool::Measure(ToolKind::Distance) => {
             line(&[(3.5, 15.5), (16.5, 4.5)]);
             dot(3.5, 15.5);

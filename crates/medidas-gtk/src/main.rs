@@ -19,6 +19,7 @@ mod dialogs;
 mod dropdown;
 #[cfg(test)]
 mod gui_tests;
+mod guides;
 mod hit;
 mod icons;
 mod inspector;

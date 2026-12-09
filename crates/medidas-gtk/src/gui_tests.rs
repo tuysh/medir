@@ -2582,3 +2582,71 @@ fn gui_lineup_main_window_closes_with_compare_open() {
     drop(win);
     pump();
 }
+
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
+fn gui_guides_place_snap_drag_and_restore_ground() {
+    use medidas_core::{GuideLevel, GuideOrientation};
+    let (_app, ui, dir) = setup();
+    ui.import_paths(vec![png(&dir, "modelo.png", 200, 200)]);
+    pump();
+    let screen = |x, y| ui.state.borrow().view.to_screen(Point::new(x, y));
+    let click = |x, y, time, mods| {
+        let (x, y) = screen(x, y);
+        ui.canvas_click_with_modifiers(x, y, time, mods);
+    };
+    let none = gdk::ModifierType::empty();
+    ui.set_tool(Tool::Guide);
+    click(80.0, 160.0, 100, none);
+    ui.inspector.guides.ground.emit_clicked();
+    pump();
+    ui.set_tool(Tool::Guide);
+    click(80.0, 40.0, 200, none);
+    ui.set_tool(Tool::Guide);
+    click(100.0, 40.0, 300, gdk::ModifierType::SHIFT_MASK);
+    let (ground, level, pos, zoom) = {
+        let st = ui.state.borrow();
+        let img = st.active_image().unwrap();
+        let [ground, level, vertical] = img.guides() else {
+            panic!()
+        };
+        assert_eq!(img.ground(), Some(ground.id()));
+        assert_eq!(vertical.orientation(), GuideOrientation::Vertical);
+        (ground.id(), level.id(), level.position(), st.view.zoom)
+    };
+
+    let start = screen(140.0, 40.0);
+    ui.primary_press(start.0, start.1);
+    ui.drag_update(start.0, start.1, 17.0, 10.0 * zoom, none);
+    ui.drag_end(start, 17.0, 10.0 * zoom, 500, none);
+    {
+        let st = ui.state.borrow();
+        let img = st.active_image().unwrap();
+        assert!((img.guide(level).unwrap().position() - pos - 10.0).abs() < 1e-8);
+        let GuideLevel::Height(q) = st.editor.document().guide_level(img.id(), level).unwrap()
+        else {
+            panic!()
+        };
+        assert!((q.value - 110.0).abs() < 1e-8);
+    }
+    ui.undo();
+
+    ui.set_tool(Tool::Measure(ToolKind::Distance));
+    click(20.0, 40.1, 800, none);
+    click(75.0, 40.1, 1300, gdk::ModifierType::CONTROL_MASK);
+    {
+        let st = ui.state.borrow();
+        let img = st.active_image().unwrap();
+        let points = img.measurements()[0].shape().points();
+        assert_eq!(points[0].y, pos);
+        assert!((points[1].y - 40.1).abs() < 1e-8);
+    }
+    ui.select(Some(Owner::Guide(ground)));
+    ui.delete_selection();
+    assert!(ui.state.borrow().active_image().unwrap().ground().is_none());
+    ui.undo();
+    assert_eq!(
+        ui.state.borrow().active_image().unwrap().ground(),
+        Some(ground)
+    );
+}

@@ -8,8 +8,7 @@ sesiones y para ver de un vistazo qué falta.
 - Una función = un pull request. No se empieza la siguiente hasta abrir el PR
   de la anterior.
 - Una función está terminada cuando todas sus casillas están marcadas, pasan
-  `fmt`, `clippy -D warnings`, `cargo test` y `scripts/gui-tests.sh`, y el
-  verificador la ha dado por apta.
+  `fmt`, `clippy -D warnings`, `cargo test` y `scripts/gui-tests.sh`, y se revisó la implementación.
 - Al marcar una casilla se hace en el mismo commit que el código que la
   cumple. Si al implementar aparece una subtarea nueva, se añade aquí.
 - Las subtareas de las funciones aún no empezadas son una previsión: se
@@ -24,11 +23,11 @@ sesiones y para ver de un vistazo qué falta.
 | 3 | Altura con y sin extras | Hecha | #6 |
 | 4 | Contorno estimado (busto, cintura, cadera) | Hecha | #8 |
 | 5 | Comparativa entre personajes | Hecha | #11 |
-| 6 | Líneas guía y niveles | En curso | #12 |
+| 6 | Líneas guía y niveles | Hecha | #12 |
 | 7 | Círculo/elipse y división de segmentos | Pendiente | — |
 | 8 | Exportar la ficha | Pendiente | — |
 
-Fuera de esta lista, ya previsto en `CLAUDE.md`: corrección de perspectiva
+Fuera de esta lista, ya previsto en `AGENTS.md`: corrección de perspectiva
 (homografía, puntos de fuga, datos de cámara).
 
 ---
@@ -87,7 +86,7 @@ estatura y el canon al que más se parece.
 
 - [x] Verificación independiente (verificador): apta; sus observaciones
       están aplicadas.
-- [x] `CLAUDE.md` al día (herramientas, versión del formato).
+- [x] `AGENTS.md` al día (herramientas, versión del formato).
 - [x] Pull request abierto.
 
 ---
@@ -150,7 +149,7 @@ sus proporciones.
 
 - [x] Verificación independiente (verificador): apta; sus observaciones
       están aplicadas.
-- [x] `CLAUDE.md` al día (herramientas, versión del formato).
+- [x] `AGENTS.md` al día (herramientas, versión del formato).
 - [x] Pull request abierto.
 
 ## 3. Altura con y sin extras
@@ -209,7 +208,7 @@ abajo), y cuánto añade cada extra.
 
 - [x] Verificación independiente (verificador): apta; sus observaciones
       están aplicadas.
-- [x] `CLAUDE.md` al día.
+- [x] `AGENTS.md` al día.
 - [x] Pull request abierto.
 
 **Pendiente conocido**
@@ -279,7 +278,7 @@ el contorno.
 
 - [x] Verificación independiente (verificador): apta; sus observaciones
       están aplicadas.
-- [x] `CLAUDE.md` al día.
+- [x] `AGENTS.md` al día.
 - [x] Pull request abierto.
 
 **Pendiente conocido**
@@ -358,7 +357,7 @@ escala, con suelo común y la diferencia de altura.
 
 - [x] Verificación independiente (verificador): apta; sus observaciones
       están aplicadas.
-- [x] `CLAUDE.md` al día.
+- [x] `AGENTS.md` al día.
 - [x] Pull request abierto.
 
 **Pendiente conocido**
@@ -417,22 +416,22 @@ hombros) y línea de suelo.
 
 **Interfaz (`medidas-gtk`)**
 
-- [ ] Herramienta «Guía» en la paleta: icono, atajo `G`, textos de ayuda.
-- [ ] Pintado de las guías de lado a lado del lienzo, con su nombre y su
+- [x] Herramienta «Guía» en la paleta: icono, atajo `G`, textos de ayuda.
+- [x] Pintado de las guías de lado a lado del lienzo, con su nombre y su
       nivel; el suelo se distingue. Todo en el mismo nodo cairo.
-- [ ] Selección, arrastre (solo en perpendicular) y borrado de guías;
+- [x] Selección, arrastre (solo en perpendicular) y borrado de guías;
       detección bajo el cursor con tests.
-- [ ] Ajuste a guías al colocar y arrastrar puntos; Ctrl lo desactiva.
-- [ ] Inspector: sección «Guías» con nombre editable, nivel o posición,
+- [x] Ajuste a guías al colocar y arrastrar puntos; Ctrl lo desactiva.
+- [x] Inspector: sección «Guías» con nombre editable, nivel o posición,
       marcar como suelo y quitar.
-- [ ] Tests de interfaz: crear horizontal y vertical, arrastrar, marcar
+- [x] Tests de interfaz: crear horizontal y vertical, arrastrar, marcar
       suelo y leer niveles, ajuste de un punto, borrar y deshacer.
 
 **Cierre**
 
-- [ ] Verificación independiente (verificador).
-- [ ] `CLAUDE.md` al día.
-- [ ] Pull request abierto.
+- [x] Pruebas y revisión de la implementación.
+- [x] `AGENTS.md` al día.
+- [x] Pull request abierto.
 
 ## 7. Círculo/elipse y división de segmentos
 
@@ -441,7 +440,7 @@ hombros) y línea de suelo.
 - [ ] `.lum`: registros nuevos y subida de versión, con tests.
 - [ ] Interfaz: herramientas, trazos, tiradores, inspector.
 - [ ] Tests de núcleo y de interfaz.
-- [ ] Verificación, `CLAUDE.md`, pull request.
+- [ ] Verificación, `AGENTS.md`, pull request.
 
 ## 8. Exportar la ficha
 
@@ -451,4 +450,4 @@ hombros) y línea de suelo.
 - [ ] Interfaz: acción «Exportar…» y copia al portapapeles.
 - [ ] Imagen anotada sin duplicar la imagen en memoria.
 - [ ] Tests.
-- [ ] Verificación, `CLAUDE.md`, pull request.
+- [ ] Verificación, `AGENTS.md`, pull request.

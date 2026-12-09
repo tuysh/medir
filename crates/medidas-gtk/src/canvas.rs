@@ -205,7 +205,7 @@ pub fn connect(ui: &Rc<Ui>) {
         ui,
         move |g, dx, dy| {
             if let Some((sx, sy)) = g.start_point() {
-                ui.drag_update(sx, sy, dx, dy);
+                ui.drag_update(sx, sy, dx, dy, g.current_event_state());
             }
         }
     ));
@@ -214,7 +214,13 @@ pub fn connect(ui: &Rc<Ui>) {
         ui,
         move |g, dx, dy| {
             if let Some((sx, sy)) = g.start_point() {
-                ui.drag_end(sx, sy, dx, dy, g.current_event_time());
+                ui.drag_end(
+                    (sx, sy),
+                    dx,
+                    dy,
+                    g.current_event_time(),
+                    g.current_event_state(),
+                );
             }
         }
     ));
@@ -248,7 +254,7 @@ pub fn connect(ui: &Rc<Ui>) {
 
 impl Ui {
     /// Pulsación del botón principal sobre el lienzo.
-    fn primary_press(self: &Rc<Self>, x: f64, y: f64) {
+    pub(crate) fn primary_press(self: &Rc<Self>, x: f64, y: f64) {
         let mut select = None;
         {
             let mut st = self.state.borrow_mut();
@@ -264,7 +270,16 @@ impl Ui {
                 match target {
                     Some(t) => {
                         select = Some(Some(t.owner()));
-                        st.drag = Drag::handle(t, (x, y)).unwrap_or(Drag::None);
+                        st.drag = match t.owner() {
+                            Owner::Guide(id) => st
+                                .active_image()
+                                .and_then(|img| img.guide(id))
+                                .map_or(Drag::None, |g| Drag::Guide {
+                                    id,
+                                    position: g.position(),
+                                }),
+                            _ => Drag::handle(t, (x, y)).unwrap_or(Drag::None),
+                        };
                     }
                     None => {
                         select = Some(None);
@@ -280,7 +295,14 @@ impl Ui {
         }
     }
 
-    fn drag_update(self: &Rc<Self>, sx: f64, sy: f64, dx: f64, dy: f64) {
+    pub(crate) fn drag_update(
+        self: &Rc<Self>,
+        sx: f64,
+        sy: f64,
+        dx: f64,
+        dy: f64,
+        mods: gtk::gdk::ModifierType,
+    ) {
         let drag = self.state.borrow().drag;
         match drag {
             Drag::Pan { .. } => self.pan_update(dx, dy),
@@ -295,19 +317,39 @@ impl Ui {
                 let (Some(img), Some(id)) = (st.active_image(), st.active) else {
                     return;
                 };
-                let p = clamp_to_image(st.view.to_image(x, y), img.width(), img.height());
+                let p = point_on_image(img, st.view, x, y, mods);
                 // Un movimiento no válido (p. ej. longitud cero) se ignora:
                 // el punto se queda donde estaba.
                 let _ = match owner {
                     Owner::Measurement(m) => st.editor.move_point(id, m, index, p),
                     Owner::Reference(r) => st.editor.move_reference_point(id, r, index, p),
+                    Owner::Guide(_) => Ok(()),
                 };
                 drop(st);
                 // Durante el arrastre solo se repinta y se actualizan los
                 // valores mostrados; nada de reconstruir listas.
                 self.canvas.queue_draw();
                 self.update_measurement_texts(false);
+                if matches!(owner, Owner::Reference(_)) {
+                    self.update_guide_labels();
+                }
                 self.update_compare(false);
+            }
+            Drag::Guide { id, position } => {
+                {
+                    let mut st = self.state.borrow_mut();
+                    let Some(img) = st.active_image() else { return };
+                    let Some(guide) = img.guide(id) else { return };
+                    let image = img.id();
+                    let (delta, limit) = match guide.orientation() {
+                        medidas_core::GuideOrientation::Horizontal => (dy, img.height()),
+                        medidas_core::GuideOrientation::Vertical => (dx, img.width()),
+                    };
+                    let position = (position + delta / st.view.zoom).clamp(0.0, f64::from(limit));
+                    let _ = st.editor.move_guide(image, id, position);
+                }
+                self.canvas.queue_draw();
+                self.update_guide_labels();
             }
             Drag::Place => {
                 self.state.borrow_mut().cursor = Some((sx + dx, sy + dy));
@@ -317,14 +359,23 @@ impl Ui {
         }
     }
 
-    fn drag_end(self: &Rc<Self>, sx: f64, sy: f64, dx: f64, dy: f64, time: u32) {
+    pub(crate) fn drag_end(
+        self: &Rc<Self>,
+        start: (f64, f64),
+        dx: f64,
+        dy: f64,
+        time: u32,
+        mods: gtk::gdk::ModifierType,
+    ) {
         let drag = std::mem::replace(&mut self.state.borrow_mut().drag, Drag::None);
         match drag {
-            Drag::Handle { .. } => {
+            Drag::Handle { .. } | Drag::Guide { .. } => {
                 self.state.borrow_mut().editor.finish_gesture();
                 self.refresh();
             }
-            Drag::Place if dx.hypot(dy) <= 6.0 => self.canvas_click(sx + dx, sy + dy, time),
+            Drag::Place if dx.hypot(dy) <= 6.0 => {
+                self.canvas_click_with_modifiers(start.0 + dx, start.1 + dy, time, mods)
+            }
             _ => {}
         }
     }
@@ -370,5 +421,20 @@ impl Ui {
             st.view = View::actual_size(img, size);
         }
         self.canvas.queue_draw();
+    }
+}
+
+pub(crate) fn point_on_image(
+    image: &medidas_core::ReferenceImage,
+    view: crate::view::View,
+    x: f64,
+    y: f64,
+    mods: gtk::gdk::ModifierType,
+) -> medidas_core::Point {
+    let point = clamp_to_image(view.to_image(x, y), image.width(), image.height());
+    if mods.contains(gtk::gdk::ModifierType::CONTROL_MASK) {
+        point
+    } else {
+        image.snap_to_guides(point, hit::BODY_RADIUS / view.zoom)
     }
 }

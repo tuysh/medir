@@ -1,6 +1,101 @@
 # Medidas Lun: guía de trabajo
 
-- Antes de editar, lee [CLAUDE.md](CLAUDE.md) para conocer la arquitectura, las particularidades de GTK y los comandos del proyecto, y [TAREAS.md](TAREAS.md) para consultar el plan. Comprueba la rama, los cambios locales y los PR relacionados antes de retomar una tarea. Usa las reglas del proyecto sin depender de los nombres de agentes o modelos de Claude.
-- Mantén `medidas-core` libre de GTK y conserva el bajo consumo de RAM, la compatibilidad con Linux y Windows y la lectura de archivos `.lum` de versiones anteriores.
-- En el Fedora local, usa `./cargo-box` desde la raíz con el entorno Distrobox `rust`. Ejecuta un solo proceso de Cargo o script de pruebas a la vez; no aumentes el límite de cuatro trabajos de compilación ni hagas pruebas de carga locales. Deja las suites pesadas a GitHub Actions. En Codex alojado, usa el entorno guardado del repositorio y verifica las versiones de Rust y GTK antes de compilar.
-- Mantén una función por PR. Durante el desarrollo, ejecuta las pruebas específicas del cambio. Antes de dar una función por terminada, sigue las comprobaciones y la revisión de [TAREAS.md](TAREAS.md). Marca cada casilla en el mismo commit que cumple la tarea. Indica qué comprobaste, en qué entorno y qué quedó pendiente; una prueba con Xvfb no sustituye una comprobación nativa en Wayland o Windows.
+## Estado
+
+Existe el núcleo `crates/medidas-core` (dominio, casos de uso, formato `.lum`; sin dependencias externas). La UI es `crates/medidas-gtk` (binario `medidas-lun`, `gtk4` 0.11 con feature `v4_14`, sin libadwaita; exige Rust ≥ 1.92). Aún no se ha probado en Windows.
+
+En la UI, la lógica sin GTK (transformación de vista, geometría de trazos, detección bajo el cursor, pasos del modo guiado de la ficha, disposición y textos de la comparativa) vive en `view.rs`, `shapes.rs`, `hit.rs`, `sheet_guide.rs` y `lineup.rs` con tests; el resto de módulos solo traduce eventos a llamadas al `Editor` y repinta. Solo la imagen activa tiene textura decodificada.
+
+Reglas de la UI que costaron fallos reales (ver también la cabecera de `ui.rs`):
+
+- Ningún manejador de señal destruye síncronamente su propio widget ni sus ancestros: se aplaza con `refresh_later`/idle.
+- Toda closure conectada a un widget captura widgets y `Ui` en débil (`glib::clone!(#[weak] …)`); una captura fuerte crea un ciclo y fuga memoria.
+- Un popover creado a mano se desactiva (`set_sensitive(false)`) justo antes de `unparent()`, en el mismo idle: oculto pero aún realizado puede recibir el foco de puntero de la ventana (movimiento sintético de GTK), y un popover sin padre que siga vivo con ese foco hace que GTK 4.14 desreferencie una superficie nula en la siguiente recolocación (`calibrate.rs`).
+- Nunca `if let … = state.borrow().x { state.borrow_mut() … }`: el préstamo temporal sigue vivo en el bloque y aborta.
+- `refresh()` actualiza en sitio y solo reconstruye una lista si cambian sus ids; `refresh_all()` solo al abrir documento. Durante un arrastre solo se repinta el lienzo y los textos de valor.
+- Operaciones compuestas van en `Editor::group` (un solo paso de deshacer); el «Deshacer» de un aviso usa `undo_action(rev)`, nunca `undo()` a ciegas.
+- Pintado (`paint.rs`): la imagen activa se convierte una vez a `cairo::ImageSurface` (se suelta la textura) y toda la escena va en **un único nodo cairo con los límites enteros del lienzo completo**, fondo opaco incluido. No vuelvas a nodos de textura ni a nodos con cajas pequeñas que cambian entre fotogramas: con el renderizador cairo, el repintado parcial deja contornos de rectángulos en pantalla y la textura se reconvierte entera en cada fotograma.
+- Un hijo de un `gtk::Overlay` que acepta clics los captura en toda su caja, también en sus huecos y sobre hijos que no los aceptan: el texto de ayuda y la barra del modo guiado son hijos separados del overlay, y el texto nunca acepta clics (si no, se traga los que van al lienzo). Su posición y ancho los fija `connect_get_child_position` del overlay: el texto se limita al espacio a la izquierda de la barra de zoom (con elipsis) y la fila de botones va por encima de la franja inferior; nunca se asigna a un widget menos de su ancho mínimo.
+- Las etiquetas del inspector no deben pedir más ancho natural que el panel (`set_width_chars(1)` + `set_max_width_chars` + ajuste de línea): si no, seleccionar una medida ensancha el panel y desplaza el lienzo. Lo mismo dentro de un popover (`wrap_within_form` en `calibrate.rs`): una etiqueta con texto largo lo ensancha a más del doble y, donde el escritorio limita el tamaño de las ventanas emergentes, GTK lo cierra porque el contenido no cabe.
+- Desplegables (`DropDown`), fallo de GTK 4.14 en X11: al cerrarse la lista, GTK sigue dando el puntero por dentro de ella, y si la ventana o el popover se redistribuye justo entonces (casi siempre: elegir una opción cambia textos o campos) la siguiente pulsación sobre lo que quede bajo el antiguo rectángulo de la lista se pierde (había que pulsar dos veces). **Todo `DropDown` pasa por `dropdown::release_pointer_when_list_closes` al crearse** (reelige el destino del puntero y destruye la superficie de la lista al cerrarse). Dentro de un popover hace falta además que `Canvas::size_allocate` pida la fase `FLUSH_EVENTS` del reloj de fotogramas tras volver a presentarlo. Los tests de interfaz no simulan clics reales: el clic perdido solo se comprueba con `xdotool` sobre Xvfb.
+- Un botón de fila cuya acción reconstruye su lista (quitar, subir, bajar) pasa por `Ui::accept_row_action`: tras el primer clic otra fila ocupa su sitio bajo el puntero y el segundo clic de un doble clic actuaría sobre ella.
+- Una ventana secundaria que `Ui` retiene (la comparativa) suelta su `transient_for` en el `destroy` de la principal: `destroy_with_parent` la destruye pero no la libera ni rompe el enlace mientras alguien la retenga, y al liberarse después desconectaría señales de una principal ya liberada (avisos `GLib-GObject-CRITICAL` al cerrar la app).
+- Sin iconos del tema (se dibujan en `icons.rs`) y renderizador cairo por defecto (`main.rs`; `GSK_RENDERER=gl` lo revierte): ~53 MB en vacío frente a >120 MB con GL.
+
+La app es de instancia única: si queda un proceso `medidas-lun` vivo dentro del contenedor (p. ej. tras un `timeout` que solo mató a `distrobox enter`), un segundo lanzamiento se reenvía a él y sale sin hacer nada. Mátalo antes con `distrobox enter rust -- pkill medidas-lun`.
+
+**Plan de trabajo en curso: `TAREAS.md`** (herramientas para medir personajes, una por pull request, con sus subtareas). Léelo al retomar el trabajo y marca las casillas en el mismo commit que el código que las cumple.
+
+Pendiente a futuro, ya previsto en el modelo y en el formato (`Calibration` y `ReferenceKind` son `#[non_exhaustive]`): corrección de perspectiva por homografía, puntos de fuga, escala por datos de cámara.
+
+## Qué es
+
+Aplicación de escritorio en Rust para tomar medidas de cualquier cosa, con foco en **personajes** (alturas, proporciones, comparativas). Requisitos que mandan sobre cualquier decisión de diseño:
+
+1. **Mínimo consumo de RAM.** Es un criterio de aceptación, no un deseo: justifica cada dependencia nueva, evita copias de imágenes en memoria, cachés sin límite y runtimes pesados (nada de webviews ni async runtime si no hace falta).
+2. **Multiplataforma: Linux y Windows.** No usar APIs exclusivas de una plataforma sin alternativa; rutas siempre con `std::path`, nunca separadores escritos a mano.
+3. **Formato de archivo propio con extensión `.lum`** para guardar localmente. Debe llevar número de versión desde el primer día para poder migrar.
+4. **Muchas herramientas de medición** que hagan fácil medir. Cada herramienta nueva debe poder añadirse sin tocar las existentes.
+5. **UI intuitiva inspirada en las Apple Human Interface Guidelines**: claridad, jerarquía visual, una acción principal por vista, feedback inmediato, deshacer en vez de diálogos de confirmación, atajos de teclado coherentes, revelado progresivo de opciones avanzadas.
+
+Toolkit: **GTK 4** (`gtk4-rs`), elegido por el dueño para cubrir Linux y Windows.
+
+## Entorno de desarrollo
+
+En Codex Cloud, usa la copia existente del repositorio y ejecuta Cargo con
+`/workspace/medir-toolchain/run cargo`. En Fedora local, usa `./cargo-box`
+y el Distrobox `rust` (Ubuntu 24.04). Mantén Rust y GTK en las versiones
+de CI y ejecuta una operación de Cargo a la vez, con hasta cuatro trabajos.
+
+Comprueba `cargo fmt --all --check`, `cargo clippy --workspace --all-targets
+--locked -- -D warnings` y `cargo test --workspace --locked`. Las pruebas
+GTK requieren su propio proceso. En Codex Cloud:
+
+```bash
+/workspace/medir-toolchain/run bash -ec '
+  export CARGO="$CARGO_HOME/bin/cargo" CARGO_NET_OFFLINE=true
+  dbus-run-session -- xvfb-run -a bash scripts/gui-tests.sh
+'
+```
+
+Detén las instancias de la app que hayas iniciado durante las pruebas.
+
+## Empaquetado
+
+- **Versión**: única fuente `[workspace.package] version` del `Cargo.toml` raíz; `scripts/version.sh` la imprime y con `--check vX.Y.Z` falla si la etiqueta no coincide (lo usa `release.yml`).
+- **AppImage**: `distrobox enter rust -- bash -l scripts/build-appimage.sh` → `dist/Medidas_Lun-<versión>-x86_64.AppImage`. linuxdeploy (solo bibliotecas y RPATH) + AppDir y `AppRun` propios + appimagetool con runtime type2; herramientas con versión fija y SHA-256 en el script. Sin plugin GTK de linuxdeploy (sin versiones, fuerza X11, mete librsvg). El `AppRun` genera `loaders.cache` de gdk-pixbuf por montaje en `$XDG_RUNTIME_DIR` (exige rutas absolutas) y aísla GTK/GIO de los módulos del anfitrión. Sin FUSE: `APPIMAGE_EXTRACT_AND_RUN=1`. Requiere glibc ≥ 2.39 en el anfitrión (se compila en Ubuntu 24.04).
+- **Windows**: `scripts/build-windows.sh` en MSYS2 UCRT64 (Rust de MSYS2, no rustup: mismo CRT y gcc que GTK). Carpeta plana `dist/medidas-lun-windows/` (exe + DLL + `lib/gdk-pixbuf-2.0` + `share/glib-2.0/schemas` + `share/locale/es`) y zip. Las dependencias se resuelven por nombre leyendo las importaciones con `objdump -p` (prefijo de MSYS2 → se copia; System32 o `api-ms-*` → del sistema; no se recorren DLL de Windows) y una comprobación final exige que toda DLL importada por un binario del paquete esté en él o en Windows. No usar `ntldd -R`: busca en su propio directorio (`/ucrt64/bin`), recorre DLL de Windows y falló en la primera ejecución real. `build.rs` incrusta icono y versión con `windres` solo al compilar para Windows-gnu; el `.ico` se regenera del SVG con `rsvg-convert` + `icotool` (icoutils). En Windows no hay instancia única: `main.rs` desactiva D-Bus (evita lanzar `gdbus.exe`).
+- **Workflows**: `.github/workflows/ci.yml` (fmt, clippy, tests y tests de interfaz con Xvfb en Ubuntu; `cargo check` con el Rust mínimo; tests de `medidas-core` en Windows) y `release.yml` (manual o etiqueta `v*`; artefactos y, con etiqueta, GitHub Release).
+- **Probado en local**: el script del AppImage, el arranque del AppImage (Wayland y Xvfb), el cargador GIF empaquetado, `build.rs` contra el destino Windows con `windres` cruzado, `cargo check -p medidas-core --target x86_64-pc-windows-gnu`, actionlint y shellcheck. En GitHub ya pasan CI entero (incluido `medidas-core` en Windows) y el AppImage del workflow Release; el paquete de Windows sigue pendiente de una ejecución con éxito.
+
+## Arquitectura
+
+Hexagonal, **sin exceso de abstracciones**. Regla práctica: un trait (puerto) solo existe si hay una frontera real de E/S o más de una implementación prevista; lo demás son funciones y tipos concretos.
+
+- **Dominio** — medidas, unidades, escalas, herramientas de medición y su geometría. Rust puro, sin GTK ni E/S. Aquí vive casi toda la lógica y casi todos los tests.
+- **Aplicación** — casos de uso (abrir/guardar documento, aplicar herramienta, deshacer/rehacer) y los pocos puertos necesarios (p. ej. persistencia del documento).
+- **Adaptadores** — lectura/escritura del formato `.lum`; la UI GTK como adaptador de entrada.
+
+La dependencia va siempre hacia dentro: la UI y la persistencia conocen al dominio, nunca al revés. El dominio y la aplicación deben poder compilarse y testearse sin GTK instalado (separarlos en un crate propio dentro de un workspace lo garantiza).
+
+Puntos del núcleo que no se ven leyendo un solo archivo:
+
+- **Toda modificación pasa por `app::Editor`** (los mutadores del dominio son `pub(crate)`): así todo entra en el historial de deshacer. El historial guarda diferencias (`Change` y su inverso), nunca copias del documento; los bytes de imagen se comparten con `Arc` (`ImageBytes`).
+- **El núcleo no decodifica imágenes**: guarda los bytes PNG/JPEG originales; la UI decodifica solo la imagen activa.
+- **Calibración = conjunto de referencias por imagen** (segmento o camino + longitud real con tolerancia). La escala se combina al vuelo y todo resultado lleva margen ± (`Quantity`, `Estimate`). Unidades personalizadas («cabezas») y unidad de visualización son por imagen.
+- **Herramientas = enum `Shape`**, un módulo por herramienta en `domain/tools/`. Añadir una: módulo nuevo + variante + brazos de `match` (incluido el códec `.lum`, con un tipo de registro nuevo). Hoy: distancia, polilínea, ángulo, altura, anchura, rectángulo, regla de cabezas (coronilla, mentón, suelo → cabezas, estatura y canon más parecido), ficha (`Sheet`: puntos del cuerpo con nombre, `Landmark`; coronilla y suelo obligatorios, el resto opcionales → estatura, cabezas, hombros, torso, brazo, pierna y proporciones; con el punto más alto `Top` y la planta `Sole` da además altura total y extras de arriba y de abajo, y el cuerpo se mide de la coronilla a la base, que es la planta si está y si no el suelo), contorno (`Girth`: dos bordes del cuerpo + zona `GirthZone` + enlace opcional a otra medida de longitud que da la profundidad → perímetro estimado como elipse; sin enlace la profundidad se supone por zona y el resultado lo dice) y proporción. Regla y ficha cuentan como longitud por su estatura (en la ficha, la del cuerpo); el contorno solo cuenta como longitud en proporciones. Una medida puede depender de otras (proporción, contorno): si la otra se borra queda pendiente con error hasta que se deshaga, y `Shape::raw` recibe la imagen para comparar escalas. `Landmark::ALL` es el orden de almacenamiento (sus bits van al archivo: solo se añade al final); el orden en que la guía pide los puntos es `Landmark::GUIDE`.
+- **Comparativa = lista ordenada del documento** (`Document::lineup`, hasta `MAX_LINEUP` medidas que cuentan como longitud, sin repetidos; la primera es la referencia). No es una herramienta ni pertenece a una imagen. `Document::compare` da cada altura en una unidad real común (la de la imagen de la referencia, o cm) con su diferencia y su razón respecto a la referencia: dos medidas de la misma imagen comparten la escala, las de imágenes distintas se tratan como independientes. Borrar una medida o una imagen no toca la lista: la entrada queda pendiente con error, igual que en proporciones y contornos. En la UI es una ventana secundaria (`compare.rs`) que se crea al abrirla por primera vez, no decodifica imágenes y solo se actualiza si está visible.
+- **`.lum`**: mágico + versión + registros `tipo+longitud+carga` + CRC-32. Versión actual: 7. Desde la 6, tras las imágenes van registros de documento (el primero, la comparativa), y la 6 solo se exige si la comparativa no está vacía. Un tipo de registro nuevo exige subir la versión: un único lector (`adapters/lum/body.rs`) lee todas, con una tabla (`shape_since`) que dice desde qué versión existe cada registro. Una forma puede exigir además una versión según su contenido (`shape_version`: la ficha pide la 4 solo si usa `Top` o `Sole`). Al guardar se escribe la versión mínima que el documento necesita (`min_version`), para que lo abran versiones anteriores de la app si no usa nada nuevo. Solo si una versión cambiara la disposición del cuerpo haría falta ramificar por versión. `tests/fixtures/v1-completo.lum` … `v5-completo.lum` son archivos reales escritos por versiones anteriores: no los regeneres con el código actual; al subir de versión, añade el de la versión que se deja atrás.
+
+## Guías y flujo de trabajo
+
+Las guías pertenecen a la imagen, con un id estable y un suelo horizontal
+opcional. El núcleo calcula niveles y ajuste. La interfaz convierte la
+tolerancia de pantalla a píxeles de imagen y admite Ctrl para omitir el
+ajuste. Las guías se guardan en `.lum` v7. Conserva los archivos de
+prueba de las versiones anteriores y añade el de v7 si sube el formato.
+
+Antes de editar, comprueba la rama y los PR relacionados. Mantén una
+función por PR y actualiza [TAREAS.md](TAREAS.md) con las comprobaciones.
+Los commits usan `área: descripción` en español. Las pruebas con Xvfb
+cubren la interfaz Linux en X11.

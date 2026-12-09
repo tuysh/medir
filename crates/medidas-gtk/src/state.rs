@@ -17,12 +17,13 @@ use crate::view::{Click, View};
 pub enum Tool {
     Select,
     Calibrate,
+    Guide,
     Measure(ToolKind),
 }
 
 impl Tool {
     /// Orden de la paleta.
-    pub const ALL: [Tool; 12] = [
+    pub const ALL: [Tool; 13] = [
         Tool::Select,
         Tool::Calibrate,
         Tool::Measure(ToolKind::Distance),
@@ -35,12 +36,14 @@ impl Tool {
         Tool::Measure(ToolKind::Sheet),
         Tool::Measure(ToolKind::Girth),
         Tool::Measure(ToolKind::Ratio),
+        Tool::Guide,
     ];
 
     pub fn name(self) -> &'static str {
         match self {
             Tool::Select => "Seleccionar",
             Tool::Calibrate => "Calibrar",
+            Tool::Guide => "Guía",
             Tool::Measure(k) => k.name(),
         }
     }
@@ -50,6 +53,7 @@ impl Tool {
         match self {
             Tool::Select => 'v',
             Tool::Calibrate => 'c',
+            Tool::Guide => 'g',
             Tool::Measure(ToolKind::Distance) => 'd',
             Tool::Measure(ToolKind::Polyline) => 'p',
             Tool::Measure(ToolKind::Angle) => 'a',
@@ -71,7 +75,7 @@ impl Tool {
     /// Cuántos puntos hacen falta; `None` si no se colocan puntos.
     pub fn points(self) -> Option<(usize, usize)> {
         match self {
-            Tool::Select => None,
+            Tool::Select | Tool::Guide => None,
             Tool::Calibrate => Some((2, usize::MAX)),
             Tool::Measure(k) => match k.input() {
                 ToolInput::Points { min, max } => Some((min, max)),
@@ -111,6 +115,10 @@ pub enum Drag {
         owner: Owner,
         index: usize,
         start: (f64, f64),
+    },
+    Guide {
+        id: medidas_core::GuideId,
+        position: f64,
     },
     /// Un clic en una herramienta de colocar puntos (se decide al soltar).
     Place,
@@ -206,7 +214,7 @@ impl State {
     pub fn loupe_visible(&self) -> bool {
         self.cursor.is_some()
             && match self.drag {
-                Drag::Pan { .. } => false,
+                Drag::Pan { .. } | Drag::Guide { .. } => false,
                 Drag::Handle { .. } => true,
                 Drag::None | Drag::Place => self.tool.places_points() && !self.space_down,
             }
