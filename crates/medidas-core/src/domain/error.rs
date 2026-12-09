@@ -40,11 +40,14 @@ pub enum DomainError {
     },
     /// La herramienta no se define con puntos (p. ej. proporción).
     NotPointBased,
-    /// La medida no es una longitud (se esperaba distancia, polilínea o
-    /// altura/anchura).
+    /// La medida no es una longitud (se esperaba distancia, polilínea,
+    /// altura/anchura o regla de cabezas).
     NotALength,
     /// Ángulo con un lado de longitud nula.
     DegenerateAngle,
+    /// Regla de cabezas cuyo eje coronilla→suelo mide cero o cuyo mentón no
+    /// cae entre la coronilla y el suelo.
+    DegenerateHeadRuler,
     /// División por una medida de valor cero.
     DivisionByZero,
     /// Proporción entre magnitudes distintas (longitud frente a área...).
@@ -107,6 +110,9 @@ impl fmt::Display for DomainError {
             NotPointBased => f.write_str("esta herramienta no se define con puntos"),
             NotALength => f.write_str("la medida no es una longitud"),
             DegenerateAngle => f.write_str("el ángulo tiene un lado de longitud cero"),
+            DegenerateHeadRuler => f.write_str(
+                "regla de cabezas no válida: el mentón debe quedar entre la coronilla y el suelo",
+            ),
             DivisionByZero => f.write_str("la medida del denominador vale cero"),
             DimensionMismatch => f.write_str("no se pueden comparar magnitudes distintas"),
             IncomparableScales => {

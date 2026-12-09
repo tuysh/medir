@@ -181,6 +181,33 @@ fn gui_distance_flow_undo_and_empty_state() {
 
 #[test]
 #[ignore = "necesita display; ejecutar de una en una"]
+fn gui_head_ruler_three_clicks_and_undo() {
+    let (_app, ui, dir) = setup();
+    ui.import_paths(vec![png(&dir, "a.png", 200, 300)]);
+    ui.set_tool(Tool::Measure(ToolKind::HeadRuler));
+    ui.canvas_click(50.0, 20.0, 0);
+    ui.canvas_click(50.0, 50.0, 1000);
+    assert_eq!(measurements(&ui), 0);
+    ui.canvas_click(50.0, 260.0, 2000);
+    assert_eq!(measurements(&ui), 1);
+    {
+        let st = ui.state.borrow();
+        let m = &st.active_image().unwrap().measurements()[0];
+        assert!(matches!(m.shape(), Shape::HeadRuler(_)));
+        assert_eq!(st.selection, Some(Owner::Measurement(m.id())));
+    }
+    pump();
+    let line = find::<gtk::Label>(&ui.inspector.sel_box, |l| {
+        l.text().starts_with("Canon más parecido")
+    });
+    assert!(line.is_some(), "el inspector no muestra el canon");
+
+    ui.undo();
+    assert_eq!(measurements(&ui), 0);
+}
+
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
 fn gui_polyline_double_click() {
     let (_app, ui, dir) = setup();
     ui.import_paths(vec![png(&dir, "a.png", 200, 200)]);

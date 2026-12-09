@@ -3,7 +3,7 @@ use std::collections::HashMap;
 
 use super::*;
 use crate::domain::presets::find_preset;
-use crate::domain::{Calibration, LengthUnit, Reading, ToolKind};
+use crate::domain::{Calibration, Estimate, LengthUnit, Reading, ToolKind};
 
 /// Almacén en memoria para probar abrir/guardar sin E/S.
 #[derive(Default)]
@@ -388,6 +388,276 @@ fn polyline_measurement_as_character_height() {
     );
 }
 
+fn head_ruler(ed: &mut Editor, img: ImageId, pts: [Point; 3]) -> MeasurementId {
+    let shape = Shape::from_points(ToolKind::HeadRuler, pts.to_vec()).unwrap();
+    ed.add_measurement(img, shape).unwrap()
+}
+
+fn head_ruler_reading(ed: &Editor, img: ImageId, m: MeasurementId) -> (Estimate, f64, f64) {
+    match ed.document().evaluate(img, m).unwrap() {
+        Reading::HeadRuler {
+            heads,
+            stature,
+            head,
+        } => (heads, stature.value, head.value),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn head_ruler_through_the_editor() {
+    let (mut ed, img) = editor_with_image();
+    ed.set_marking_error(0.0).unwrap();
+    ed.add_reference(
+        img,
+        ReferenceSource::CharacterHeight,
+        vec![p(0.0, 0.0), p(0.0, 400.0)],
+        cm(200.0),
+    )
+    .unwrap();
+    let ruler = head_ruler(&mut ed, img, [p(0.0, 0.0), p(0.0, 25.0), p(0.0, 200.0)]);
+    let m = ed
+        .document()
+        .image(img)
+        .unwrap()
+        .measurement(ruler)
+        .unwrap();
+    assert_eq!(m.name(), "Regla de cabezas 1");
+    ed.set_display_unit(img, Unit::Length(LengthUnit::Centimeter))
+        .unwrap();
+    let (heads, stature, head) = head_ruler_reading(&ed, img, ruler);
+    assert_eq!(heads, Estimate::exact(8.0));
+    assert!((stature - 100.0).abs() < 1e-9);
+    assert!((head - 12.5).abs() < 1e-9);
+    assert_eq!(
+        ed.document().evaluate(img, ruler).unwrap().to_string(),
+        "8,00 cabezas · 100,0 cm"
+    );
+
+    // Mover el suelo es un paso de deshacer; un arrastre por una posición
+    // degenerada no falla, la evaluación sí.
+    ed.move_point(img, ruler, 2, p(0.0, 10.0)).unwrap();
+    assert_eq!(
+        ed.document().evaluate(img, ruler),
+        Err(DomainError::DegenerateHeadRuler)
+    );
+    ed.move_point(img, ruler, 2, p(0.0, 100.0)).unwrap();
+    ed.finish_gesture();
+    assert_eq!(head_ruler_reading(&ed, img, ruler).0, Estimate::exact(4.0));
+    ed.undo().unwrap();
+    assert_eq!(head_ruler_reading(&ed, img, ruler).0, Estimate::exact(8.0));
+    ed.redo().unwrap();
+    assert_eq!(head_ruler_reading(&ed, img, ruler).0, Estimate::exact(4.0));
+    // Deshacer el movimiento y luego la creación quita la regla.
+    ed.undo().unwrap();
+    ed.undo().unwrap();
+    ed.undo().unwrap();
+    assert!(ed
+        .document()
+        .image(img)
+        .unwrap()
+        .measurement(ruler)
+        .is_none());
+    ed.redo().unwrap();
+    ed.redo().unwrap();
+    assert_eq!(head_ruler_reading(&ed, img, ruler).0, Estimate::exact(8.0));
+}
+
+#[test]
+fn head_ruler_counts_as_its_stature() {
+    let (mut ed, img) = editor_with_image();
+    ed.set_marking_error(0.0).unwrap();
+    let ruler = head_ruler(&mut ed, img, [p(0.0, 0.0), p(0.0, 25.0), p(0.0, 200.0)]);
+    let head = distance(&mut ed, img, p(300.0, 0.0), p(300.0, 25.0));
+
+    // Proporción con la regla como numerador y como denominador.
+    let r1 = ed.add_measurement(img, Shape::ratio(ruler, head)).unwrap();
+    let r2 = ed.add_measurement(img, Shape::ratio(head, ruler)).unwrap();
+    assert_eq!(
+        ed.document().evaluate(img, r1).unwrap(),
+        Reading::Ratio(Estimate::exact(8.0))
+    );
+    assert_eq!(
+        ed.document().evaluate(img, r2).unwrap(),
+        Reading::Ratio(Estimate::exact(0.125))
+    );
+    assert_eq!(
+        ed.document().height_in_heads(ruler, head).unwrap(),
+        Estimate::exact(8.0)
+    );
+    // Como «cabeza», la regla aporta su alto de cabeza (25 px), no su
+    // estatura: 25 × 7,5.
+    let stature = ed
+        .document()
+        .estimate_stature(img, ruler, crate::domain::Canon::Realistic)
+        .unwrap();
+    assert!((stature.value - 187.5).abs() < 1e-9);
+
+    // La estatura no depende del mentón: con el mentón mal colocado la
+    // regla no se evalúa, pero sigue valiendo como longitud.
+    ed.move_point(img, ruler, 1, p(0.0, -5.0)).unwrap();
+    assert_eq!(
+        ed.document().evaluate(img, ruler),
+        Err(DomainError::DegenerateHeadRuler)
+    );
+    assert_eq!(
+        ed.document().evaluate(img, r1).unwrap(),
+        Reading::Ratio(Estimate::exact(8.0))
+    );
+    let q = ed.document().length_in(img, ruler, Unit::Pixel).unwrap();
+    assert_eq!(q.value, 200.0);
+
+    // Como referencia: su eje coronilla→suelo.
+    let r = ed
+        .add_reference_from_measurement(img, ruler, ReferenceSource::CharacterHeight, cm(170.0))
+        .unwrap();
+    let pts = ed
+        .document()
+        .image(img)
+        .unwrap()
+        .reference(r)
+        .unwrap()
+        .points()
+        .to_vec();
+    assert_eq!(pts, vec![p(0.0, 0.0), p(0.0, 200.0)]);
+    let q = ed
+        .document()
+        .length_in(img, ruler, Unit::Length(LengthUnit::Centimeter))
+        .unwrap();
+    assert!((q.value - 170.0).abs() < 1e-9);
+
+    // Transferencia de escala desde la regla a otra imagen.
+    let b = ed.add_image("detalle", vec![1u8; 8], 100, 100).unwrap();
+    let t = ed
+        .transfer_scale(img, ruler, b, vec![p(0.0, 0.0), p(0.0, 85.0)])
+        .unwrap();
+    let len = ed
+        .document()
+        .image(b)
+        .unwrap()
+        .reference(t)
+        .unwrap()
+        .real_length()
+        .unwrap();
+    assert!((len.value() - 170.0).abs() < 1e-9);
+}
+
+#[test]
+fn head_ruler_as_head_uses_its_head_height() {
+    let (mut ed, img) = editor_with_image();
+    ed.set_marking_error(1.5).unwrap();
+    let ruler = head_ruler(&mut ed, img, [p(0.0, 0.0), p(12.0, 30.0), p(5.0, 240.0)]);
+    let body = distance(&mut ed, img, p(300.0, 0.0), p(300.0, 480.0));
+    let doc = ed.document();
+    let (own, _, head_px) = head_ruler_reading(&ed, img, ruler);
+
+    // La misma regla como estatura y como cabeza: sus propias cabezas, con
+    // el margen correlacionado (no el del cociente genérico).
+    let same = doc.height_in_heads(ruler, ruler).unwrap();
+    assert!((same.value - own.value).abs() < 1e-12);
+    assert!((same.margin - own.margin).abs() < 1e-12);
+
+    // Otra medida como estatura, la regla como cabeza.
+    let h = doc.height_in_heads(body, ruler).unwrap();
+    assert!((h.value - 480.0 / head_px).abs() < 1e-9);
+    assert!(h.margin > 0.0);
+    // La regla como estatura sigue aportando su estatura.
+    let h = doc.height_in_heads(ruler, body).unwrap();
+    assert!(
+        (h.value - doc.length_in(img, ruler, Unit::Pixel).unwrap().value / 480.0).abs() < 1e-12
+    );
+
+    // Estatura estimada: alto de cabeza × canon, con margen.
+    let canon = crate::domain::Canon::Heroic;
+    let est = doc.estimate_stature(img, ruler, canon).unwrap();
+    assert!((est.value - head_px * 8.25).abs() < 1e-9);
+    assert!(est.margin > 0.0);
+
+    // Regla degenerada: como cabeza da su error; como estatura, no.
+    ed.move_point(img, ruler, 1, p(0.0, -10.0)).unwrap();
+    let doc = ed.document();
+    assert_eq!(
+        doc.estimate_stature(img, ruler, canon),
+        Err(DomainError::DegenerateHeadRuler)
+    );
+    assert_eq!(
+        doc.height_in_heads(body, ruler),
+        Err(DomainError::DegenerateHeadRuler)
+    );
+    assert_eq!(
+        doc.height_in_heads(ruler, ruler),
+        Err(DomainError::DegenerateHeadRuler)
+    );
+    assert!(doc.height_in_heads(ruler, body).is_ok());
+}
+
+#[test]
+fn head_ruler_in_custom_units() {
+    let (mut ed, img) = editor_with_image();
+    ed.set_marking_error(0.0).unwrap();
+    let ruler = head_ruler(&mut ed, img, [p(0.0, 0.0), p(0.0, 25.0), p(0.0, 200.0)]);
+    let unit = ed
+        .add_custom_unit(img, "cabezas", p(0.0, 0.0), p(0.0, 25.0))
+        .unwrap();
+    ed.set_display_unit(img, Unit::Custom(unit)).unwrap();
+    let Reading::HeadRuler { stature, head, .. } = ed.document().evaluate(img, ruler).unwrap()
+    else {
+        panic!("se esperaba una regla");
+    };
+    assert_eq!((stature.value, stature.symbol), (8.0, "cabezas"));
+    assert_eq!(head.value, 1.0);
+}
+
+/// En cm con error de marcado y escala con tolerancia: la estatura y la
+/// cabeza llevan la incertidumbre de escala una sola vez (igual que una
+/// distancia con los mismos extremos) y las cabezas no la llevan (la escala
+/// se cancela en el cociente).
+#[test]
+fn head_ruler_margins_in_calibrated_units() {
+    let (mut ed, img) = editor_with_image();
+    ed.set_marking_error(1.5).unwrap();
+    ed.add_reference(
+        img,
+        ReferenceSource::CharacterHeight,
+        vec![p(0.0, 0.0), p(0.0, 400.0)],
+        RealLength::with_tolerance(200.0, 6.0, LengthUnit::Centimeter).unwrap(),
+    )
+    .unwrap();
+    let ruler = head_ruler(&mut ed, img, [p(10.0, 0.0), p(10.0, 30.0), p(10.0, 240.0)]);
+    let stature_d = distance(&mut ed, img, p(10.0, 0.0), p(10.0, 240.0));
+    let head_d = distance(&mut ed, img, p(10.0, 0.0), p(10.0, 30.0));
+    let px_heads = match ed.document().evaluate(img, ruler).unwrap() {
+        Reading::HeadRuler { heads, .. } => heads,
+        other => panic!("{other:?}"),
+    };
+    ed.set_display_unit(img, Unit::Length(LengthUnit::Centimeter))
+        .unwrap();
+    let doc = ed.document();
+    let Reading::HeadRuler {
+        heads,
+        stature,
+        head,
+    } = doc.evaluate(img, ruler).unwrap()
+    else {
+        panic!("se esperaba una regla");
+    };
+    let Reading::Length(sd) = doc.evaluate(img, stature_d).unwrap() else {
+        panic!()
+    };
+    let Reading::Length(hd) = doc.evaluate(img, head_d).unwrap() else {
+        panic!()
+    };
+    assert_eq!(stature.symbol, "cm");
+    assert!((stature.value - sd.value).abs() < 1e-9);
+    assert!((stature.margin - sd.margin).abs() < 1e-9);
+    assert!((head.value - hd.value).abs() < 1e-9);
+    assert!((head.margin - hd.margin).abs() < 1e-9);
+    // Las cabezas no cambian al calibrar ni al cambiar de unidad.
+    assert_eq!(heads, px_heads);
+    assert!((heads.value - 8.0).abs() < 1e-12);
+    assert!(heads.margin > 0.0);
+}
+
 #[test]
 fn transfer_scale_between_images() {
     let (mut ed, a) = editor_with_image();
@@ -627,6 +897,7 @@ fn random_shape(rng: &mut Lcg) -> Shape {
         ToolKind::Height,
         ToolKind::Width,
         ToolKind::Rectangle,
+        ToolKind::HeadRuler,
     ];
     let kind = rng.pick(&kinds).unwrap();
     let ToolInput::Points { min, max } = kind.input() else {
@@ -823,6 +1094,17 @@ fn check_invariants(ed: &Editor, model: &Model, ctx: &str) {
                 } => [width, height, area]
                     .iter()
                     .all(|q| q.value.is_finite() && q.margin.is_finite()),
+                Reading::HeadRuler {
+                    heads,
+                    stature,
+                    head,
+                } => {
+                    heads.value.is_finite()
+                        && heads.margin.is_finite()
+                        && [stature, head]
+                            .iter()
+                            .all(|q| q.value.is_finite() && q.margin.is_finite())
+                }
             };
             assert!(finite, "{ctx}: lectura no finita {reading:?}");
             let _ = reading.to_string();

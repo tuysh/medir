@@ -14,6 +14,12 @@ fn p(x: f64, y: f64) -> Point {
 
 /// Documento que usa todas las variantes que el formato debe conservar.
 fn full_document() -> Document {
+    document(true)
+}
+
+/// Documento con todas las variantes; sin regla de cabezas si
+/// `head_ruler` es falso (lo que cabía en la versión 1).
+fn document(head_ruler: bool) -> Document {
     let mut ed = Editor::new();
     ed.set_marking_error(2.25).unwrap();
     let a = ed
@@ -63,7 +69,9 @@ fn full_document() -> Document {
     for kind in ToolKind::ALL {
         let pts = match kind {
             ToolKind::Ratio => continue,
+            ToolKind::HeadRuler if !head_ruler => continue,
             ToolKind::Angle => vec![p(10.0, 0.0), p(0.0, 0.0), p(0.0, 10.0)],
+            ToolKind::HeadRuler => vec![p(3.0, 1.0), p(4.5, 30.25), p(2.0, 240.0)],
             ToolKind::Polyline => vec![p(0.0, 0.0), p(1.0, 1.0), p(2.0, 0.5), p(-3.0, 7.0)],
             _ => vec![p(1.5, 2.5), p(100.0, -20.0)],
         };
@@ -97,7 +105,7 @@ fn fix_crc(mut bytes: Vec<u8>) -> Vec<u8> {
     bytes
 }
 
-/// Cabecera v1 + next_id + error de marcado, sin CRC.
+/// Cabecera de la versión dada + next_id + error de marcado, sin CRC.
 fn header(version: u16) -> Vec<u8> {
     let mut v = MAGIC.to_vec();
     v.extend_from_slice(&version.to_le_bytes());
@@ -231,7 +239,12 @@ fn absurd_declared_sizes_fail_without_allocating() {
 /// Documento de una imagen con nombre «a», sin referencias ni unidades, con
 /// los registros de medida dados y bytes de imagen `[7, 7]`.
 fn one_image(measurements: &[u8], count: u32, image_len: u64) -> Vec<u8> {
-    let mut v = header(1);
+    one_image_v(1, measurements, count, image_len)
+}
+
+/// Como [`one_image`], declarando la versión `version`.
+fn one_image_v(version: u16, measurements: &[u8], count: u32, image_len: u64) -> Vec<u8> {
+    let mut v = header(version);
     image_prefix(&mut v, 1);
     v.push(b'a');
     v.extend_from_slice(&10u32.to_le_bytes());
@@ -299,6 +312,149 @@ fn malformed_records_are_typed_errors() {
     assert!(matches!(
         decode(&one_image(&rec, 1, 1)),
         Err(LumError::Corrupt(_))
+    ));
+}
+
+fn declared_version(bytes: &[u8]) -> u16 {
+    u16::from_le_bytes([bytes[8], bytes[9]])
+}
+
+/// Se escribe la menor versión que representa el documento: v1 sin reglas
+/// de cabezas (lo abren las versiones anteriores de la app), v2 con alguna.
+#[test]
+fn writes_the_minimum_version() {
+    assert_eq!(FORMAT_VERSION, 2);
+    assert_eq!(declared_version(&encode(&Document::new())), 1);
+    assert_eq!(declared_version(&encode(&document(false))), 1);
+    assert_eq!(declared_version(&encode(&full_document())), 2);
+    // Borrar la única regla vuelve a v1.
+    let mut ed = Editor::new();
+    let img = ed.add_image("a", vec![1], 10, 10).unwrap();
+    let pts = vec![p(0.0, 0.0), p(0.0, 2.0), p(0.0, 9.0)];
+    let id = ed
+        .add_measurement(img, Shape::from_points(ToolKind::HeadRuler, pts).unwrap())
+        .unwrap();
+    assert_eq!(declared_version(&encode(ed.document())), 2);
+    ed.remove_measurement(img, id).unwrap();
+    assert_eq!(declared_version(&encode(ed.document())), 1);
+}
+
+#[test]
+fn head_ruler_round_trips_in_v2() {
+    let mut ed = Editor::new();
+    let img = ed.add_image("a", vec![1, 2, 3], 100, 300).unwrap();
+    let pts = vec![p(10.0, 5.5), p(12.25, 40.0), p(9.0, 290.0)];
+    let id = ed
+        .add_measurement(
+            img,
+            Shape::from_points(ToolKind::HeadRuler, pts.clone()).unwrap(),
+        )
+        .unwrap();
+    let doc = ed.document().clone();
+    let back = decode(&encode(&doc)).unwrap();
+    assert_eq!(back, doc);
+    let m = back.image(img).unwrap().measurement(id).unwrap();
+    assert_eq!(m.shape().kind(), ToolKind::HeadRuler);
+    assert_eq!(m.shape().points(), &pts[..]);
+    assert_eq!(back.evaluate(img, id), doc.evaluate(img, id));
+
+    // Registro hecho a mano: tipo 6, 48 bytes, tres puntos.
+    let rec = measurement_record(6, 48, &points(&[0.0, 0.0, 0.0, 25.0, 0.0, 200.0]));
+    let doc = decode(&one_image_v(2, &rec, 1, 2)).unwrap();
+    let img = doc.image(ImageId::from_raw(1)).unwrap();
+    assert_eq!(img.measurements()[0].shape().kind(), ToolKind::HeadRuler);
+}
+
+#[test]
+fn v1_file_with_head_ruler_record_is_rejected() {
+    let rec = measurement_record(6, 48, &points(&[0.0, 0.0, 0.0, 25.0, 0.0, 200.0]));
+    assert!(matches!(
+        decode(&one_image_v(1, &rec, 1, 2)),
+        Err(LumError::UnsupportedFeature(_))
+    ));
+}
+
+/// Archivo v1 auténtico, escrito por la versión publicada (commit d2c9491)
+/// con `encode(&full_document())` de entonces: todas las herramientas de
+/// v1, las cuatro clases de referencia, una unidad personalizada y
+/// transferencia de escala. Detecta cualquier cambio accidental de la
+/// disposición del cuerpo.
+const V1_FIXTURE: &[u8] = include_bytes!("../../../tests/fixtures/v1-completo.lum");
+
+#[test]
+fn real_v1_file_opens_and_saves_back_identically() {
+    assert_eq!(declared_version(V1_FIXTURE), 1);
+    let doc = decode(V1_FIXTURE).unwrap();
+
+    let [a, b] = doc.images() else {
+        panic!("se esperaban dos imágenes");
+    };
+    assert_eq!((a.name(), a.width(), a.height()), ("Heroína", 1920, 1080));
+    assert_eq!(a.references().len(), 3);
+    assert_eq!(a.custom_units().len(), 1);
+    assert_eq!(a.custom_units()[0].name(), "cabezas");
+    assert_eq!(a.display_unit(), Unit::Custom(a.custom_units()[0].id()));
+    let kinds: Vec<ToolKind> = a.measurements().iter().map(|m| m.shape().kind()).collect();
+    assert_eq!(
+        kinds,
+        [
+            ToolKind::Distance,
+            ToolKind::Polyline,
+            ToolKind::Angle,
+            ToolKind::Height,
+            ToolKind::Width,
+            ToolKind::Rectangle,
+            ToolKind::Ratio,
+        ]
+    );
+    assert_eq!(a.measurements()[0].name(), "Pierna «izquierda»");
+    assert_eq!((b.name(), b.width(), b.height()), ("Espada", 64, 32));
+    assert_eq!(b.display_unit(), Unit::Length(LengthUnit::Inch));
+    assert!(b.measurements().is_empty());
+    assert!(matches!(
+        b.references()[..],
+        [ref r] if matches!(r.source(), ReferenceSource::Transferred { .. })
+    ));
+    assert_eq!(b.bytes().as_slice(), &(0..=255u8).collect::<Vec<_>>()[..]);
+
+    // Es el mismo documento que se construye hoy sin la regla de cabezas, y
+    // al volver a guardarlo sale idéntico byte a byte (sigue siendo v1).
+    assert_eq!(doc, document(false));
+    assert_eq!(encode(&doc), V1_FIXTURE);
+}
+
+#[test]
+fn malformed_head_ruler_records_are_typed_errors() {
+    let good = points(&[0.0, 0.0, 0.0, 25.0, 0.0, 200.0]);
+    // Longitud declarada corta: el lector de 3 puntos se sale del registro.
+    let short = measurement_record(6, 40, &good);
+    assert!(matches!(
+        decode(&one_image_v(2, &short, 1, 2)),
+        Err(LumError::Corrupt(_))
+    ));
+    // Longitud declarada larga.
+    let long = measurement_record(6, 56, &[good.clone(), vec![0; 8]].concat());
+    assert!(matches!(
+        decode(&one_image_v(2, &long, 1, 2)),
+        Err(LumError::Corrupt(_))
+    ));
+    // Carga truncada al final del archivo.
+    let cut = measurement_record(6, 48, &good[..24]);
+    assert!(decode(&one_image_v(2, &cut, 1, 2)).is_err());
+    // Punto no finito.
+    let nan = measurement_record(6, 48, &points(&[0.0, 0.0, f64::NAN, 25.0, 0.0, 200.0]));
+    assert!(matches!(
+        decode(&one_image_v(2, &nan, 1, 2)),
+        Err(LumError::Invalid(DomainError::InvalidPoint))
+    ));
+    // Regla degenerada (mentón bajo el suelo): se abre, como al arrastrar.
+    let degenerate = measurement_record(6, 48, &points(&[0.0, 0.0, 0.0, 300.0, 0.0, 200.0]));
+    assert!(decode(&one_image_v(2, &degenerate, 1, 2)).is_ok());
+    // Registro desconocido también en v2.
+    let unknown = measurement_record(7, 48, &good);
+    assert!(matches!(
+        decode(&one_image_v(2, &unknown, 1, 2)),
+        Err(LumError::UnsupportedFeature(_))
     ));
 }
 

@@ -20,6 +20,8 @@ Reglas de la UI que costaron fallos reales (ver también la cabecera de `ui.rs`)
 
 La app es de instancia única: si queda un proceso `medidas-lun` vivo dentro del contenedor (p. ej. tras un `timeout` que solo mató a `distrobox enter`), un segundo lanzamiento se reenvía a él y sale sin hacer nada. Mátalo antes con `distrobox enter rust -- pkill medidas-lun`.
 
+**Plan de trabajo en curso: `TAREAS.md`** (herramientas para medir personajes, una por pull request, con sus subtareas). Léelo al retomar el trabajo y marca las casillas en el mismo commit que el código que las cumple.
+
 Pendiente a futuro, ya previsto en el modelo y en el formato (`Calibration` y `ReferenceKind` son `#[non_exhaustive]`): corrección de perspectiva por homografía, puntos de fuga, escala por datos de cámara.
 
 ## Qué es
@@ -92,8 +94,8 @@ Puntos del núcleo que no se ven leyendo un solo archivo:
 - **Toda modificación pasa por `app::Editor`** (los mutadores del dominio son `pub(crate)`): así todo entra en el historial de deshacer. El historial guarda diferencias (`Change` y su inverso), nunca copias del documento; los bytes de imagen se comparten con `Arc` (`ImageBytes`).
 - **El núcleo no decodifica imágenes**: guarda los bytes PNG/JPEG originales; la UI decodifica solo la imagen activa.
 - **Calibración = conjunto de referencias por imagen** (segmento o camino + longitud real con tolerancia). La escala se combina al vuelo y todo resultado lleva margen ± (`Quantity`, `Estimate`). Unidades personalizadas («cabezas») y unidad de visualización son por imagen.
-- **Herramientas = enum `Shape`**, un módulo por herramienta en `domain/tools/`. Añadir una: módulo nuevo + variante + brazos de `match` (incluido el códec `.lum`, con un tipo de registro nuevo).
-- **`.lum`**: mágico + versión + registros `tipo+longitud+carga` + CRC-32; un módulo lector por versión (`adapters/lum/v1.rs`). Un tipo de registro nuevo exige subir la versión.
+- **Herramientas = enum `Shape`**, un módulo por herramienta en `domain/tools/`. Añadir una: módulo nuevo + variante + brazos de `match` (incluido el códec `.lum`, con un tipo de registro nuevo). Hoy: distancia, polilínea, ángulo, altura, anchura, rectángulo, regla de cabezas (coronilla, mentón, suelo → cabezas, estatura y canon más parecido) y proporción.
+- **`.lum`**: mágico + versión + registros `tipo+longitud+carga` + CRC-32. Versión actual: 2. Un tipo de registro nuevo exige subir la versión: un único lector (`adapters/lum/body.rs`) lee todas, con una tabla (`shape_since`) que dice desde qué versión existe cada registro. Al guardar se escribe la versión mínima que el documento necesita (`min_version`), para que lo abran versiones anteriores de la app si no usa nada nuevo. Solo si una versión cambiara la disposición del cuerpo haría falta ramificar por versión. `tests/fixtures/v1-completo.lum` es un archivo v1 real: no lo regeneres con el código actual.
 
 ## Forma de trabajo: orquestador + subagentes
 

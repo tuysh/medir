@@ -3,3 +3,5 @@
 * text=auto eol=lf
 *.ico binary
 *.png binary
+# Los .lum son binarios: su número mágico lleva \r\n a propósito.
+*.lum binary

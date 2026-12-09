@@ -3,18 +3,29 @@
 //!
 //! ```text
 //! cabecera (12 bytes): mágico [89 'L' 'U' 'M' 0D 0A 1A 0A] · versión u16 · banderas u16
-//! cuerpo:              según la versión (ver `v1.rs`)
+//! cuerpo:              ver `body.rs` (misma disposición en todas las versiones)
 //! cola:                CRC-32 u32 de todo lo anterior (cabecera incluida)
 //! ```
 //!
 //! El mágico sigue la idea de PNG: el byte alto detecta transferencias de 7
 //! bits y `\r\n`/`\x1a`/`\n` detectan conversiones de fin de línea.
 //!
-//! **Migración.** La versión se lee antes que nada. Cada versión tiene su
-//! módulo lector (`v1.rs`, `v2.rs`…) que produce el [`Document`] actual; al
-//! subir de versión el lector antiguo se conserva y la escritura pasa a la
-//! nueva. Un archivo de una versión posterior a [`FORMAT_VERSION`] se
-//! rechaza con [`LumError::UnsupportedVersion`] sin intentar leerlo.
+//! **Migración.** La versión se lee antes que nada. Se escribe la menor
+//! versión capaz de representar el documento (v1 si no tiene reglas de
+//! cabezas), para que las versiones anteriores de la app sigan abriendo
+//! lo que no usa nada nuevo; [`FORMAT_VERSION`] es la más nueva que se
+//! escribe y se lee. Hasta ahora las versiones solo añaden
+//! tipos de registro, así que un único lector (`body.rs`) sirve para todas:
+//! recibe la versión del archivo y rechaza con
+//! [`LumError::UnsupportedFeature`] los registros que esa versión aún no
+//! tenía. Cada versión antigua se sigue leyendo exactamente igual que
+//! cuando era la actual. Un archivo de una versión posterior a
+//! [`FORMAT_VERSION`] se rechaza con [`LumError::UnsupportedVersion`] sin
+//! intentar leerlo. Si una versión futura cambia la disposición del cuerpo
+//! y no solo añade registros, tendrá su propia rama o módulo lector.
+//!
+//! - v1: formato inicial.
+//! - v2: registro de medida 6 (regla de cabezas).
 //!
 //! **Robustez.** Toda longitud o recuento se contrasta con los bytes que
 //! quedan en el archivo antes de reservar memoria; los valores se validan
@@ -24,9 +35,9 @@
 //! búfer definitivo (que se comparte después sin copiar); al escribir, se
 //! vuelcan desde ese mismo búfer.
 
+mod body;
 mod codec;
 mod crc;
-mod v1;
 
 use std::ffi::OsString;
 use std::fmt;
@@ -44,8 +55,9 @@ use crc::Crc32;
 pub const EXTENSION: &str = "lum";
 /// Número mágico del principio del archivo.
 pub const MAGIC: [u8; 8] = [0x89, b'L', b'U', b'M', b'\r', b'\n', 0x1A, b'\n'];
-/// Versión de formato que escribe esta compilación (y la más nueva que lee).
-pub const FORMAT_VERSION: u16 = 1;
+/// Versión de formato más nueva que esta compilación escribe y lee (cada
+/// archivo se escribe con la menor que lo puede representar).
+pub const FORMAT_VERSION: u16 = 2;
 
 const HEADER_LEN: u64 = 8 + 2 + 2;
 const TRAILER_LEN: u64 = 4;
@@ -128,9 +140,9 @@ impl From<DomainError> for LumError {
 pub fn write<W: Write>(writer: W, doc: &Document) -> Result<W, LumError> {
     let mut out = Output::new(writer);
     out.put(&MAGIC)?;
-    out.u16(FORMAT_VERSION)?;
-    out.u16(0)?; // banderas: ninguna en v1
-    v1::write_body(&mut out, doc)?;
+    out.u16(body::min_version(doc))?;
+    out.u16(0)?; // banderas: ninguna definida
+    body::write_body(&mut out, doc)?;
     out.finish()
 }
 
@@ -153,11 +165,11 @@ pub fn read<R: Read>(mut reader: R, len: u64) -> Result<Document, LumError> {
     let flags = u16::from_le_bytes(input.array()?);
     let doc = match version {
         0 => return Err(LumError::Corrupt("versión 0")),
-        1 => {
+        1..=FORMAT_VERSION => {
             if flags != 0 {
                 return Err(LumError::UnsupportedFeature("indicador de cabecera"));
             }
-            v1::read_body(&mut input)?
+            body::read_body(&mut input, version)?
         }
         found => {
             return Err(LumError::UnsupportedVersion {

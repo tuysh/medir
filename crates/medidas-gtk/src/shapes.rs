@@ -1,7 +1,7 @@
 //! Geometría de dibujo de las medidas: qué trazos pintar y dónde poner la
 //! etiqueta. Todo en píxeles de imagen; sin GTK.
 
-use medidas_core::{Axis, Point, Shape};
+use medidas_core::{Axis, HeadRuler, Point, Shape};
 
 /// Un trazo de la figura.
 #[derive(Debug, Clone, PartialEq)]
@@ -59,10 +59,51 @@ pub fn outline(shape: &Shape) -> Vec<Stroke> {
                 closed: true,
             }]
         }
+        Shape::HeadRuler(r) => head_ruler_outline(r),
         Shape::Ratio(_) => Vec::new(),
         // `Shape` no es `non_exhaustive`, pero un trazo vacío es lo seguro
         // si algún día se añade una variante sin puntos.
     }
+}
+
+/// Máximo de marcas de cabeza que se trazan (cabezas diminutas).
+const MAX_HEAD_MARKS: usize = 40;
+
+/// Eje coronilla→suelo, una marca perpendicular por cada cabeza entera
+/// contada desde la coronilla, marcas en los extremos y, si el mentón no
+/// cae sobre el eje, una guía hasta su proyección.
+fn head_ruler_outline(r: &HeadRuler) -> Vec<Stroke> {
+    let (crown, chin, ground) = (r.crown(), r.chin(), r.ground());
+    let mut out = vec![Stroke::main(vec![crown, ground])];
+    let (dx, dy) = (ground.x - crown.x, ground.y - crown.y);
+    let len = dx.hypot(dy);
+    if len > 0.0 {
+        let (ux, uy) = (dx / len, dy / len);
+        // Proyección del mentón sobre el eje.
+        let t = (chin.x - crown.x) * ux + (chin.y - crown.y) * uy;
+        let foot = Point::new(crown.x + ux * t, crown.y + uy * t);
+        if chin.distance_to(foot) > 0.5 {
+            out.push(Stroke::guide(vec![chin, foot]));
+        }
+        if let (Ok(head), Ok(heads)) = (r.head_px(), r.heads()) {
+            let half = head * 0.25;
+            let mark = |d: f64| {
+                let c = Point::new(crown.x + ux * d, crown.y + uy * d);
+                Stroke::main(vec![
+                    Point::new(c.x - uy * half, c.y + ux * half),
+                    Point::new(c.x + uy * half, c.y - ux * half),
+                ])
+            };
+            out.push(mark(0.0));
+            let whole = (heads.floor() as usize).min(MAX_HEAD_MARKS);
+            for k in 1..=whole {
+                out.push(mark(head * k as f64));
+            }
+            // Marca del suelo (si no coincide con la última cabeza entera).
+            out.push(mark(len));
+        }
+    }
+    out
 }
 
 /// Dónde anclar la etiqueta con el valor.
@@ -75,6 +116,7 @@ pub fn label_anchor(shape: &Shape) -> Option<Point> {
         }
         Shape::Polyline(p) => Some(path_midpoint(p.points())),
         Shape::Angle(a) => Some(a.points()[1]),
+        Shape::HeadRuler(r) => Some(mid(r.crown(), r.ground())),
         Shape::Rectangle(r) => {
             let [a, b] = [r.points()[0], r.points()[1]];
             Some(Point::new((a.x + b.x) / 2.0, a.y.min(b.y)))
@@ -175,6 +217,80 @@ mod tests {
     fn angle_labels_at_the_vertex() {
         let s = shape(ToolKind::Angle, &[(10.0, 0.0), (0.0, 0.0), (0.0, 10.0)]);
         assert_eq!(label_anchor(&s), Some(Point::new(0.0, 0.0)));
+    }
+
+    fn marks(o: &[Stroke]) -> Vec<&Stroke> {
+        o.iter().skip(1).filter(|s| !s.guide).collect()
+    }
+
+    #[test]
+    fn head_ruler_vertical_marks_every_head() {
+        let s = shape(
+            ToolKind::HeadRuler,
+            &[(0.0, 0.0), (0.0, 25.0), (0.0, 200.0)],
+        );
+        let o = outline(&s);
+        assert_eq!(
+            o[0].points,
+            vec![Point::new(0.0, 0.0), Point::new(0.0, 200.0)]
+        );
+        assert!(o.iter().all(|s| !s.guide), "mentón sobre el eje: sin guía");
+        // Coronilla + 8 cabezas + suelo (que coincide con la octava).
+        let m = marks(&o);
+        assert_eq!(m.len(), 10);
+        // Marca del mentón: y = 25, semilongitud 6,25, centrada en el eje.
+        let chin = m[1];
+        assert!((chin.points[0].y - 25.0).abs() < 1e-9);
+        assert!((chin.points[0].x.abs() - 6.25).abs() < 1e-9);
+        assert!((chin.points[0].x + chin.points[1].x).abs() < 1e-9);
+        assert_eq!(label_anchor(&s), Some(Point::new(0.0, 100.0)));
+        assert!(!is_length(&s));
+        assert_eq!(unit_segment(&s), None);
+    }
+
+    #[test]
+    fn head_ruler_chin_off_axis_has_guide_to_projection() {
+        let s = shape(
+            ToolKind::HeadRuler,
+            &[(0.0, 0.0), (10.0, 25.0), (0.0, 200.0)],
+        );
+        let o = outline(&s);
+        let g: Vec<_> = o.iter().filter(|s| s.guide).collect();
+        assert_eq!(g.len(), 1);
+        assert_eq!(
+            g[0].points,
+            vec![Point::new(10.0, 25.0), Point::new(0.0, 25.0)]
+        );
+    }
+
+    #[test]
+    fn head_ruler_marks_are_perpendicular_when_tilted() {
+        let s = shape(
+            ToolKind::HeadRuler,
+            &[(0.0, 0.0), (30.0, 40.0), (150.0, 200.0)],
+        );
+        let o = outline(&s);
+        let axis = (150.0_f64, 200.0_f64);
+        for m in marks(&o) {
+            let d = (m.points[1].x - m.points[0].x, m.points[1].y - m.points[0].y);
+            assert!(
+                (d.0 * axis.0 + d.1 * axis.1).abs() < 1e-6,
+                "no perpendicular"
+            );
+            assert!((d.0.hypot(d.1) - 0.5 * 50.0).abs() < 1e-6);
+        }
+    }
+
+    #[test]
+    fn head_ruler_degenerate_draws_only_axis_and_guide() {
+        // Mentón fuera del tramo coronilla–suelo.
+        let s = shape(
+            ToolKind::HeadRuler,
+            &[(0.0, 0.0), (5.0, 300.0), (0.0, 200.0)],
+        );
+        let o = outline(&s);
+        assert_eq!(o.len(), 2);
+        assert!(!o[0].guide && o[1].guide);
     }
 
     #[test]

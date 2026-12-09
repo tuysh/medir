@@ -382,6 +382,20 @@ impl Canon {
         }
     }
 
+    /// Canon fijo ([`Canon::PRESETS`]) cuyo número de cabezas es el más
+    /// cercano a `heads`. En caso de empate gana el primero de la lista; con
+    /// un valor no finito, el primero (realista).
+    pub fn nearest(heads: f64) -> Canon {
+        let distance = |c: &Canon| match c.heads() {
+            Ok(h) if heads.is_finite() => (h.value - heads).abs(),
+            _ => f64::INFINITY,
+        };
+        Canon::PRESETS
+            .into_iter()
+            .min_by(|a, b| distance(a).total_cmp(&distance(b)))
+            .unwrap_or(Canon::Realistic)
+    }
+
     /// Estatura en cabezas, con su tolerancia.
     pub fn heads(&self) -> Result<Estimate, DomainError> {
         Ok(match *self {
@@ -493,6 +507,23 @@ mod tests {
             heads_tall(Estimate::exact(1.0), Estimate::exact(0.0)),
             Err(DomainError::DivisionByZero)
         );
+    }
+
+    #[test]
+    fn nearest_canon() {
+        assert_eq!(Canon::nearest(7.4), Canon::Realistic);
+        assert_eq!(Canon::nearest(8.0), Canon::Heroic);
+        assert_eq!(Canon::nearest(12.0), Canon::Heroic);
+        assert_eq!(Canon::nearest(6.0), Canon::Anime);
+        assert_eq!(Canon::nearest(3.1), Canon::Chibi);
+        assert_eq!(Canon::nearest(0.5), Canon::Chibi);
+        // Empate entre Chibi (2,5) y Anime (6,5): gana el primero de la lista.
+        assert_eq!(Canon::nearest(4.5), Canon::Anime);
+        assert_eq!(Canon::nearest(f64::NAN), Canon::Realistic);
+        assert_eq!(Canon::nearest(f64::INFINITY), Canon::Realistic);
+        for c in Canon::PRESETS {
+            assert_eq!(Canon::nearest(c.heads().unwrap().value), c);
+        }
     }
 
     #[test]
