@@ -23,8 +23,8 @@ sesiones y para ver de un vistazo qué falta.
 | 2 | Ficha guiada del personaje | Hecha | #4 |
 | 3 | Altura con y sin extras | Hecha | #6 |
 | 4 | Contorno estimado (busto, cintura, cadera) | Hecha | #8 |
-| 5 | Comparativa entre personajes | En revisión | #11 |
-| 6 | Líneas guía y niveles | Pendiente | — |
+| 5 | Comparativa entre personajes | Hecha | #11 |
+| 6 | Líneas guía y niveles | En curso | — |
 | 7 | Círculo/elipse y división de segmentos | Pendiente | — |
 | 8 | Exportar la ficha | Pendiente | — |
 
@@ -377,13 +377,62 @@ escala, con suelo común y la diferencia de altura.
 Horizontal o vertical que cruza toda la imagen para comparar niveles (ojos,
 hombros) y línea de suelo.
 
-- [ ] Diseño: guía como elemento propio de la imagen (no es una medida).
-- [ ] Núcleo: guías por imagen, mover y borrar por `Editor`.
-- [ ] Núcleo: lectura de la altura de una guía sobre el suelo.
-- [ ] `.lum`: registro nuevo y subida de versión, con tests.
-- [ ] Interfaz: crear, arrastrar y borrar guías; ajuste de puntos a guías.
-- [ ] Tests de núcleo y de interfaz.
-- [ ] Verificación, `CLAUDE.md`, pull request.
+**Diseño**
+
+- Una **guía** es un elemento propio de la imagen, no una medida: orientación
+  (horizontal o vertical), posición en píxeles de imagen y nombre («Guía 1»,
+  editable). Cruza la imagen entera.
+- Una guía horizontal de la imagen puede marcarse como **suelo** (como mucho
+  una). Con suelo, cada guía horizontal da su **nivel**: altura sobre el
+  suelo en la unidad de visualización, con margen (error de marcado de las
+  dos guías y escala). Sin suelo, o en una guía vertical, se muestra su
+  posición.
+- Se modifican solo por `Editor` (crear, mover, renombrar, borrar, elegir
+  suelo), con deshacer. Arrastrar una guía es un solo paso de deshacer.
+  Borrar la guía que es suelo deja la imagen sin suelo (y deshacer lo
+  devuelve).
+- **Ajuste**: al colocar o arrastrar un punto de una medida o de una
+  referencia cerca de una guía, el punto se pega a ella (a su `y` si es
+  horizontal, a su `x` si es vertical). Con Ctrl pulsado no se ajusta.
+- Herramienta «Guía» (atajo `G`): un clic deja una guía horizontal a esa
+  altura; con Mayús, vertical. Con la herramienta de selección se arrastran
+  y se borran (Supr).
+- `.lum`: registro nuevo de documento ⇒ versión de formato 7, que solo se
+  exige si alguna imagen tiene guías.
+
+**Núcleo (`medidas-core`)**
+
+- [ ] `Guide` (id, nombre, orientación, posición) por imagen y suelo opcional
+      de la imagen (solo una guía horizontal).
+- [ ] `Editor`: crear, mover (un gesto = un paso de deshacer), renombrar,
+      borrar y elegir o quitar el suelo.
+- [ ] Nivel de una guía sobre el suelo, con margen; posición cuando no hay
+      suelo o la guía es vertical.
+- [ ] Ajuste de un punto a las guías de su imagen (función pura con
+      tolerancia en píxeles de imagen).
+- [ ] `.lum` versión 7: registro de guías; versiones anteriores intactas;
+      fixture v6 real.
+- [ ] Tests: validación, `Editor` (deshacer y rehacer, borrar el suelo),
+      niveles y márgenes, ajuste, ida y vuelta `.lum`, registros dañados.
+
+**Interfaz (`medidas-gtk`)**
+
+- [ ] Herramienta «Guía» en la paleta: icono, atajo `G`, textos de ayuda.
+- [ ] Pintado de las guías de lado a lado del lienzo, con su nombre y su
+      nivel; el suelo se distingue. Todo en el mismo nodo cairo.
+- [ ] Selección, arrastre (solo en perpendicular) y borrado de guías;
+      detección bajo el cursor con tests.
+- [ ] Ajuste a guías al colocar y arrastrar puntos; Ctrl lo desactiva.
+- [ ] Inspector: sección «Guías» con nombre editable, nivel o posición,
+      marcar como suelo y quitar.
+- [ ] Tests de interfaz: crear horizontal y vertical, arrastrar, marcar
+      suelo y leer niveles, ajuste de un punto, borrar y deshacer.
+
+**Cierre**
+
+- [ ] Verificación independiente (verificador).
+- [ ] `CLAUDE.md` al día.
+- [ ] Pull request abierto.
 
 ## 7. Círculo/elipse y división de segmentos
 
