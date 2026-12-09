@@ -1700,6 +1700,12 @@ fn gui_calibration_catalog_keeps_popover_and_inspector_width() {
         pump();
         assert!(popover.is_visible(), "{what}: el popover se cerró");
         assert_eq!(popover.width(), width_before, "{what}: cambió de ancho");
+        // Tampoco debe medirse la altura para una columna de un carácter.
+        assert!(
+            popover.height() < 500,
+            "{what}: popover demasiado alto ({})",
+            popover.height()
+        );
     };
 
     // El mensaje de error (sin longitud escrita).
@@ -1731,4 +1737,56 @@ fn gui_calibration_catalog_keeps_popover_and_inspector_width() {
         1
     );
     assert_eq!(panel(&ui), panel_before, "la referencia ensanchó el panel");
+}
+
+/// Cada desplegable del popover de calibración pasa por el rodeo de
+/// `release_pointer_when_list_closes`: al cerrarse su lista, la superficie de
+/// la lista se destruye (sin ella GTK no puede entregarle movimientos
+/// sintéticos) y la lista se vuelve a abrir sin problema. No reproduce el
+/// clic perdido (eso exige clics reales), pero falla si se añade un
+/// desplegable sin el rodeo o si una versión de GTK cambia la estructura del
+/// `DropDown` y el rodeo deja de encontrar la lista.
+#[test]
+#[ignore = "necesita display; ejecutar de una en una"]
+fn gui_calibration_dropdown_lists_release_surface_on_close() {
+    let (_app, ui, dir) = setup();
+    ui.import_paths(vec![png(&dir, "a.png", 400, 600)]);
+    pump();
+    ui.set_tool(Tool::Calibrate);
+    ui.canvas_click(100.0, 100.0, 0);
+    ui.canvas_click(100.0, 200.0, 2000);
+    pump();
+    let popover = find::<gtk::Popover>(&ui.canvas, |_| true).unwrap();
+    // Catálogo: así los tres desplegables están a la vista uno u otro.
+    let drops: Vec<gtk::DropDown> = {
+        let mut all = Vec::new();
+        descendants(popover.upcast_ref(), &mut all);
+        all.into_iter().filter_map(|w| w.downcast().ok()).collect()
+    };
+    assert_eq!(drops.len(), 3, "tipo, catálogo y unidad");
+    for (i, drop) in drops.iter().enumerate() {
+        if i == 1 {
+            drops[0].set_selected(3);
+        } else {
+            drops[0].set_selected(0);
+        }
+        pump();
+        let list = find::<gtk::Popover>(drop, |_| true).expect("lista del desplegable");
+        for round in 0..2 {
+            list.popup();
+            pump();
+            assert!(
+                list.is_visible(),
+                "desplegable {i}, vuelta {round}: no abrió"
+            );
+            assert!(list.is_realized());
+            list.popdown();
+            pump();
+            assert!(
+                !list.is_realized(),
+                "desplegable {i}, vuelta {round}: la lista cerrada sigue realizada"
+            );
+            assert!(popover.is_visible(), "se cerró el popover de calibración");
+        }
+    }
 }
