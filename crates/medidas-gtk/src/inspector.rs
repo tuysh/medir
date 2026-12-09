@@ -87,6 +87,8 @@ impl Inspector {
         let scale_warn = gtk::Label::new(None);
         scale_warn.set_wrap(true);
         scale_warn.set_xalign(0.0);
+        scale_warn.set_width_chars(1);
+        scale_warn.set_max_width_chars(30);
         scale_warn.add_css_class("warning-text");
         content.append(&scale_warn);
         let refs_list = gtk::ListBox::new();
@@ -103,6 +105,7 @@ impl Inspector {
         unit_row.append(&unit_label);
         let unit_model = gtk::StringList::new(&[]);
         let unit_drop = gtk::DropDown::new(Some(unit_model.clone()), gtk::Expression::NONE);
+        crate::dropdown::release_pointer_when_list_closes(&unit_drop);
         unit_drop.set_hexpand(true);
         unit_row.append(&unit_drop);
         content.append(&unit_row);
@@ -464,6 +467,10 @@ impl Ui {
         label.set_wrap(true);
         label.set_xalign(0.0);
         label.set_hexpand(true);
+        // Un nombre largo (p. ej. del catálogo) parte línea en vez de
+        // ensanchar el panel.
+        label.set_width_chars(1);
+        label.set_max_width_chars(20);
         row.append(&label);
         let remove = icon_button(Icon::Close, "Quitar esta referencia");
         remove.add_css_class("flat");
@@ -766,6 +773,7 @@ impl Ui {
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         let names: Vec<&str> = Canon::PRESETS.iter().map(|c| c.name()).collect();
         let canon_drop = gtk::DropDown::from_strings(&names);
+        crate::dropdown::release_pointer_when_list_closes(&canon_drop);
         canon_drop.set_hexpand(true);
         let button = gtk::Button::with_label("Estimar");
         row.append(&canon_drop);
